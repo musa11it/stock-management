@@ -44,7 +44,7 @@ export default function SuppliersPage() {
   const createMutation = useMutation({
     mutationFn: (values: FormValues) => supplierService.create(values),
     onSuccess: () => {
-      toast.success('Supplier created successfully');
+      toast.success('Vendor created successfully');
       queryClient.invalidateQueries({ queryKey: ['suppliers'] });
       setModalState(null);
     },
@@ -54,7 +54,7 @@ export default function SuppliersPage() {
   const updateMutation = useMutation({
     mutationFn: ({ id, values }: { id: string; values: FormValues }) => supplierService.update(id, values),
     onSuccess: () => {
-      toast.success('Supplier updated successfully');
+      toast.success('Vendor updated successfully');
       queryClient.invalidateQueries({ queryKey: ['suppliers'] });
       setModalState(null);
     },
@@ -64,7 +64,7 @@ export default function SuppliersPage() {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => supplierService.remove(id),
     onSuccess: () => {
-      toast.success('Supplier removed successfully');
+      toast.success('Vendor removed successfully');
       queryClient.invalidateQueries({ queryKey: ['suppliers'] });
       setDeleteTarget(null);
     },
@@ -115,12 +115,12 @@ export default function SuppliersPage() {
   return (
     <div>
       <PageHeader
-        title="Suppliers"
+        title="Vendors"
         description="Vendors you purchase ingredients and products from."
         action={
           <Can permission="suppliers.create">
             <Button onClick={() => setModalState({ mode: 'create' })}>
-              <Plus className="h-4 w-4" /> New Supplier
+              <Plus className="h-4 w-4" /> New Vendor
             </Button>
           </Can>
         }
@@ -132,7 +132,7 @@ export default function SuppliersPage() {
         ) : isError ? (
           <ErrorState message={getErrorMessage(error)} onRetry={refetch} />
         ) : !data || data.data.length === 0 ? (
-          <EmptyState icon={Truck} title="No suppliers yet" description="Add a supplier to start creating purchases." />
+          <EmptyState icon={Truck} title="No vendors yet" description="Add a vendor to start creating purchases." />
         ) : (
           <DataTable columns={columns} data={data.data} rowKey={(s) => s.id} />
         )}
@@ -153,7 +153,7 @@ export default function SuppliersPage() {
 
       <ConfirmDialog
         isOpen={!!deleteTarget}
-        title="Remove supplier"
+        title="Remove vendor"
         message={`Are you sure you want to remove "${deleteTarget?.name}"?`}
         confirmLabel="Remove"
         isLoading={deleteMutation.isPending}
@@ -194,14 +194,14 @@ function SupplierFormModal({
     <Modal
       isOpen
       onClose={onClose}
-      title={supplier ? 'Edit supplier' : 'New supplier'}
+      title={supplier ? 'Edit vendor' : 'New vendor'}
       footer={
         <>
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
           <Button form="supplier-form" type="submit" isLoading={isSubmitting}>
-            {supplier ? 'Save changes' : 'Create supplier'}
+            {supplier ? 'Save changes' : 'Create vendor'}
           </Button>
         </>
       }

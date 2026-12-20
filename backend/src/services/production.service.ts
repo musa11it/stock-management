@@ -5,12 +5,10 @@ import { resolvePagination, buildMeta } from '../utils/pagination';
 import { writeAuditLog } from './auditLog.service';
 import { applyStockMovement, assertProductWarehouseAssignment } from './inventory.service';
 import { generateDocNumber } from '../utils/docNumber';
-import { getFinishedGoodsWarehouseId } from './warehouse.service';
+import { getDefaultWarehouseId } from './warehouse.service';
 
 const productionInclude = {
-  // directSaleMenuItem lets the Production page show "List for Sale" vs "Listed for sale" for
-  // the finished product without a second request.
-  finishedProduct: { include: { unit: true, directSaleMenuItem: { select: { id: true } } } },
+  finishedProduct: { include: { unit: true } },
   sourceWarehouse: true,
   destinationWarehouse: true,
   createdBy: { select: { id: true, firstName: true, lastName: true, role: { select: { name: true } } } },
@@ -28,7 +26,7 @@ export interface CreateProductionInput {
   finishedProductId: string;
   plannedQuantity: number;
   sourceWarehouseId: string;
-  /** Defaults to Finished Goods Store - the user is never required to pick this every time.
+  /** Defaults to the main store - the user is never required to pick this every time.
    *  Still overridable for a business that genuinely wants a different destination. */
   destinationWarehouseId?: string;
   batchNumber?: string;
@@ -42,11 +40,11 @@ export interface CreateProductionInput {
  * confirms it with the actual yield.
  */
 export async function createProduction(input: CreateProductionInput, actorId: string) {
-  // Finished output goes to Finished Goods Store by default - never automatically back into the
+  // Finished output goes to the main store by default - never automatically back into the
   // raw-material warehouse it was produced from. This is also the one warehouse Sales fulfills
   // from (see warehouse.service.ts), so a produced item is immediately sellable with no extra
   // manual transfer step.
-  const destinationWarehouseId = input.destinationWarehouseId ?? (await getFinishedGoodsWarehouseId(prisma));
+  const destinationWarehouseId = input.destinationWarehouseId ?? (await getDefaultWarehouseId(prisma));
 
   if (input.materials.length === 0) {
     throw AppError.badRequest('Add at least one raw material', 'MATERIALS_REQUIRED');
@@ -85,7 +83,7 @@ export async function createProduction(input: CreateProductionInput, actorId: st
     }
   }
 
-  // Each material can be pulled from its own warehouse (e.g. Flour from Main Kitchen Store,
+  // Each material can be pulled from its own warehouse (e.g. pipes from the Main Store,
   // Sugar from Cold Room in the same run) - defaults to sourceWarehouseId when not overridden,
   // so a single-warehouse business never has to think about this. Raw materials must already be
   // stocked in whichever warehouse they're resolved to - same assignment rule already enforced

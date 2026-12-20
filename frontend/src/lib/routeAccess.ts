@@ -19,19 +19,13 @@ const ROUTE_PERMISSIONS: Record<string, string> = {
   '/returns': 'returns.read',
   '/wastage': 'wastage.read',
   '/recipes': 'recipes.read',
-  '/menu': 'menu.read',
   '/sales': 'sales.read',
   '/production': 'production.read',
   '/expenses': 'expenses.read',
-  '/order': 'orders.create',
-  '/orders': 'orders.read',
   '/users': 'users.read',
   '/roles': 'roles.read',
   '/audit-logs': 'audit_logs.read',
-  '/reports/inventory': 'reports.read',
-  '/reports/purchases': 'reports.read',
-  '/reports/sales': 'reports.read',
-  '/reports/wastage': 'reports.read',
+  '/reports': 'reports.read',
 };
 
 function hasPermission(permissions: string[], permission: string): boolean {

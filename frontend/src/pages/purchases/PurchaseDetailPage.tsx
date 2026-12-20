@@ -13,11 +13,13 @@ import { Modal } from '@/components/ui/Modal';
 import { PageSpinner } from '@/components/ui/Spinner';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { Can } from '@/components/common/Can';
-import { purchaseCrud, receivePurchase, closePurchase } from '@/services/purchase.service';
+import { PaymentModal } from '@/components/common/PaymentModal';
+import { purchaseCrud, receivePurchase, closePurchase, addPurchasePayment } from '@/services/purchase.service';
 import { goodsReceiptCrud } from '@/services/goodsReceipt.service';
 import { returnCrud } from '@/services/return.service';
 import { getErrorMessage } from '@/lib/apiClient';
 import type { GoodsReceiptItem, Purchase, PurchaseStatus, ReturnReason } from '@/types';
+import { date, dateTime, money, label } from '@/lib/format';
 
 const statusTone: Record<PurchaseStatus, 'slate' | 'amber' | 'green' | 'blue' | 'red' | 'purple'> = {
   DRAFT: 'slate',
@@ -60,8 +62,19 @@ export default function PurchaseDetailPage() {
     queryClient.invalidateQueries({ queryKey: ['returns'] });
     queryClient.invalidateQueries({ queryKey: ['inventory'] });
     queryClient.invalidateQueries({ queryKey: ['stock-movements'] });
-    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    queryClient.invalidateQueries({ queryKey: ['overview'] });
   };
+
+  const [isPayOpen, setIsPayOpen] = useState(false);
+  const payMutation = useMutation({
+    mutationFn: (input: Parameters<typeof addPurchasePayment>[1]) => addPurchasePayment(id!, input),
+    onSuccess: () => {
+      toast.success('Payment recorded');
+      invalidateAfterStockChange();
+      setIsPayOpen(false);
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
 
   const receiveMutation = useMutation({
     mutationFn: (items: { productId: string; receivedQty: number }[]) => receivePurchase(id!, items),
@@ -87,6 +100,7 @@ export default function PurchaseDetailPage() {
   if (isLoading) return <PageSpinner />;
   if (isError || !purchase) return <ErrorState message={getErrorMessage(error)} onRetry={refetch} />;
 
+  const balance = Math.max(0, Number(purchase.total) - Number(purchase.amountPaid));
   const canReceive = purchase.status === 'PENDING' || purchase.status === 'PARTIALLY_RECEIVED';
   const hasOutstanding = purchase.items.some(
     (item) => Number(item.quantity) - Number(item.receivedQty) - Number(item.closedQty) > 0,
@@ -111,7 +125,7 @@ export default function PurchaseDetailPage() {
             <Badge tone={statusTone[purchase.status]}>{purchase.status.replace('_', ' ')}</Badge>
           </div>
           <p className="mt-1 text-sm text-slate-500">
-            {purchase.supplier.name} · {new Date(purchase.purchaseDate).toLocaleDateString()}
+            {purchase.supplier.name} · {date(purchase.purchaseDate)}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -145,6 +159,7 @@ export default function PurchaseDetailPage() {
             <CardTitle>Items</CardTitle>
           </CardHeader>
           <CardContent className="p-0">
+            <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50 text-slate-500">
@@ -209,19 +224,20 @@ export default function PurchaseDetailPage() {
                         )}
                       </td>
                       <td className="px-5 py-3">
-                        {Number(item.unitCost).toLocaleString()}
+                        {money(item.unitCost)}
                         {item.purchaseUnitId && item.purchaseUnit && (
                           <p className="text-xs text-slate-400">
-                            {Number(item.purchaseUnitCost).toLocaleString()} / {item.purchaseUnit.abbreviation}
+                            {money(item.purchaseUnitCost)} / {item.purchaseUnit.abbreviation}
                           </p>
                         )}
                       </td>
-                      <td className="px-5 py-3">{(Number(item.receivedQty) * Number(item.unitCost)).toLocaleString()}</td>
+                      <td className="px-5 py-3">{money(Number(item.receivedQty) * Number(item.unitCost))}</td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
+            </div>
           </CardContent>
         </Card>
 
@@ -237,29 +253,49 @@ export default function PurchaseDetailPage() {
             )}
             <div className="flex justify-between text-slate-600">
               <span>Subtotal (received)</span>
-              <span>{Number(purchase.subtotal).toLocaleString()}</span>
+              <span>{money(purchase.subtotal)}</span>
             </div>
             <div className="flex justify-between text-slate-600">
               <span>Tax</span>
-              <span>{Number(purchase.tax).toLocaleString()}</span>
+              <span>{money(purchase.tax)}</span>
             </div>
             <div className="flex justify-between text-slate-600">
               <span>Discount</span>
-              <span>-{Number(purchase.discount).toLocaleString()}</span>
+              <span>-{money(purchase.discount)}</span>
             </div>
             <div className="flex justify-between border-t border-slate-100 pt-2 font-semibold text-slate-900">
               <span>Total (received)</span>
-              <span>{Number(purchase.total).toLocaleString()}</span>
+              <span>{money(purchase.total)}</span>
             </div>
             {purchase.status === 'PARTIALLY_RECEIVED' && (
               <div className="flex justify-between text-xs text-slate-400">
                 <span>Originally ordered</span>
                 <span>
-                  {purchase.items
-                    .reduce((sum, i) => sum + Number(i.quantity) * Number(i.unitCost), 0)
-                    .toLocaleString()}
+                  {money(purchase.items.reduce((sum, i) => sum + Number(i.quantity) * Number(i.unitCost), 0))}
                 </span>
               </div>
+            )}
+            <div className="flex justify-between text-slate-600">
+              <span>Paid to vendor</span>
+              <span>{money(purchase.amountPaid)}</span>
+            </div>
+            {purchase.status !== 'CANCELLED' && balance > 0 && (
+              <div className="flex justify-between font-semibold text-amber-600">
+                <span>Still to pay</span>
+                <span>{money(balance)}</span>
+              </div>
+            )}
+            {(purchase.payments ?? []).map((payment) => (
+              <p key={payment.id} className="text-xs text-slate-400">
+                {date(payment.createdAt)} · {money(payment.amount)} · {label(payment.method)} · {payment.createdBy.firstName}
+              </p>
+            ))}
+            {purchase.status !== 'CANCELLED' && balance > 0 && (
+              <Can permission="purchases.update">
+                <Button variant="outline" className="w-full" onClick={() => setIsPayOpen(true)}>
+                  Record payment
+                </Button>
+              </Can>
             )}
             <div className="mt-4 space-y-1 border-t border-slate-100 pt-3 text-xs text-slate-500">
               <p>Warehouse: {purchase.warehouse.name}</p>
@@ -272,6 +308,16 @@ export default function PurchaseDetailPage() {
           </CardContent>
         </Card>
       </div>
+
+      {isPayOpen && (
+        <PaymentModal
+          title={`Pay ${purchase.supplier.name}`}
+          balance={balance}
+          isSubmitting={payMutation.isPending}
+          onClose={() => setIsPayOpen(false)}
+          onSubmit={(payment) => payMutation.mutate(payment)}
+        />
+      )}
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <Card>
@@ -294,7 +340,7 @@ export default function PurchaseDetailPage() {
                           </Badge>
                         )}
                       </span>
-                      <span className="text-xs text-slate-500">{new Date(grn.receivedDate).toLocaleString()}</span>
+                      <span className="text-xs text-slate-500">{dateTime(grn.receivedDate)}</span>
                     </div>
                     <p className="mt-0.5 text-xs text-slate-500">
                       Received by {grn.receivedBy.firstName} {grn.receivedBy.lastName}
@@ -444,7 +490,7 @@ function ReceiveModal({
       }
     >
       <p className="mb-4 text-sm text-slate-500">
-        Enter what actually arrived. If the supplier delivered less than ordered, reduce the quantity below - the
+        Enter what actually arrived. If the vendor delivered less than ordered, reduce the quantity below - the
         difference stays outstanding so you can receive it later.
       </p>
       <div className="mb-3 flex justify-end gap-2">
@@ -457,6 +503,7 @@ function ReceiveModal({
       </div>
 
       <div className="overflow-hidden rounded-lg border border-slate-200">
+        <div className="overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-slate-100 bg-slate-50 text-slate-500">
@@ -495,6 +542,7 @@ function ReceiveModal({
             ))}
           </tbody>
         </table>
+        </div>
       </div>
     </Modal>
   );
@@ -600,7 +648,7 @@ function CreateReturnModal({
     <Modal
       isOpen
       onClose={onClose}
-      title="Return items to supplier"
+      title="Return items to vendor"
       size="lg"
       footer={
         <>

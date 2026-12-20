@@ -9,8 +9,7 @@ import {
   Truck,
   ShoppingCart,
   Trash2,
-  ChefHat,
-  UtensilsCrossed,
+  Layers,
   Receipt,
   Users,
   ShieldCheck,
@@ -22,6 +21,9 @@ import {
   FileText,
   PackageCheck,
   Undo2,
+  Boxes,
+  HandCoins,
+  Menu,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -41,66 +43,65 @@ export interface NavGroup {
 export const navGroups: NavGroup[] = [
   {
     title: 'Overview',
-    items: [{ label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard, permission: 'reports.read' }],
-  },
-  {
-    title: 'Order',
     items: [
-      { label: 'Order Food', to: '/order', icon: UtensilsCrossed, permission: 'orders.create' },
-      { label: 'My Orders', to: '/orders', icon: Receipt, permission: 'orders.read' },
+      { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard, permission: 'reports.read' },
+      { label: 'Reports', to: '/reports', icon: BarChart3, permission: 'reports.read' },
     ],
   },
   {
-    title: 'Inventory',
+    title: 'Sales & money',
+    items: [
+      { label: 'Sales', to: '/sales', icon: Receipt, permission: 'sales.read' },
+      { label: 'Expenses', to: '/expenses', icon: Wallet, permission: 'expenses.read' },
+      { label: 'My Payments', to: '/my-payments', icon: HandCoins, roles: ['STAFF', 'MANAGER'] },
+    ],
+  },
+  {
+    title: 'Stock',
     items: [
       { label: 'Products', to: '/products', icon: Package, permission: 'products.read' },
-      { label: 'Categories', to: '/categories', icon: Tags, permission: 'categories.read' },
-      { label: 'Units', to: '/units', icon: Ruler, permission: 'units.read' },
-      { label: 'Warehouses', to: '/warehouses', icon: Warehouse, permission: 'warehouses.read' },
-      { label: 'Inventory', to: '/inventory', icon: ClipboardList, permission: 'stock.read' },
+      { label: 'Stock Levels', to: '/inventory', icon: Boxes, permission: 'stock.read' },
       { label: 'Stock Movements', to: '/stock-movements', icon: ArrowLeftRight, permission: 'stock.read' },
+      { label: 'Damage & Loss', to: '/wastage', icon: Trash2, permission: 'wastage.read' },
     ],
   },
   {
     title: 'Purchasing',
     items: [
-      { label: 'Suppliers', to: '/suppliers', icon: Truck, permission: 'suppliers.read' },
-      { label: 'Requisitions', to: '/requisitions', icon: FileText, permission: 'requisitions.read' },
+      { label: 'Vendors', to: '/suppliers', icon: Truck, permission: 'suppliers.read' },
       { label: 'Purchases', to: '/purchases', icon: ShoppingCart, permission: 'purchases.read' },
+      { label: 'Requisitions', to: '/requisitions', icon: FileText, permission: 'requisitions.read' },
       { label: 'Goods Receipts', to: '/goods-receipts', icon: PackageCheck, permission: 'goods_receipts.read' },
       { label: 'Returns', to: '/returns', icon: Undo2, permission: 'returns.read' },
     ],
   },
   {
-    title: 'Operations',
+    title: 'Production',
     items: [
-      { label: 'Wastage', to: '/wastage', icon: Trash2, permission: 'wastage.read' },
-      { label: 'Recipes', to: '/recipes', icon: ChefHat, permission: 'recipes.read' },
-      { label: 'Menu', to: '/menu', icon: UtensilsCrossed, permission: 'menu.read' },
-      { label: 'Sales', to: '/sales', icon: Receipt, permission: 'sales.read' },
       { label: 'Production', to: '/production', icon: Factory, permission: 'production.read' },
+      { label: 'Assembly Lists', to: '/recipes', icon: Layers, permission: 'recipes.read' },
     ],
   },
   {
-    title: 'Finance',
+    title: 'Setup',
     items: [
-      { label: 'Expenses', to: '/expenses', icon: Wallet, permission: 'expenses.read' },
-      { label: 'My Payments', to: '/my-payments', icon: Receipt, roles: ['STAFF', 'MANAGER'] },
-    ],
-  },
-  {
-    title: 'Administration',
-    items: [
+      { label: 'Categories', to: '/categories', icon: Tags, permission: 'categories.read' },
+      { label: 'Units', to: '/units', icon: Ruler, permission: 'units.read' },
+      { label: 'Warehouses', to: '/warehouses', icon: Warehouse, permission: 'warehouses.read' },
       { label: 'Users', to: '/users', icon: Users, permission: 'users.read' },
       { label: 'Roles & Permissions', to: '/roles', icon: ShieldCheck, permission: 'roles.read' },
       { label: 'Audit Logs', to: '/audit-logs', icon: ClipboardList, permission: 'audit_logs.read' },
-    ],
-  },
-  {
-    title: 'Insights',
-    items: [
-      { label: 'Reports', to: '/reports/inventory', icon: BarChart3, permission: 'reports.read' },
       { label: 'Settings', to: '/settings', icon: Settings },
     ],
   },
+];
+
+/** Phone tab bar: the everyday screens, then "More" for everything else. */
+export const bottomTabs: NavItem[] = [
+  { label: 'Home', to: '/dashboard', icon: LayoutDashboard, permission: 'reports.read' },
+  { label: 'Stock', to: '/inventory', icon: Boxes, permission: 'stock.read' },
+  { label: 'Sell', to: '/sales', icon: Receipt, permission: 'sales.read' },
+  { label: 'Buy', to: '/purchases', icon: ShoppingCart, permission: 'purchases.read' },
+  { label: 'Products', to: '/products', icon: Package, permission: 'products.read' },
+  { label: 'More', to: '/more', icon: Menu },
 ];

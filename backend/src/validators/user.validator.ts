@@ -28,6 +28,7 @@ export const updateUserSchema = z.object({
     roleName: roleNameSchema.optional(),
     status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
     managerId: z.string().uuid().optional().nullable(),
+    password: z.string().min(8, 'At least 8 characters').max(128).optional(),
   }),
   query: z.any().optional(),
   params: z.object({ id: z.string().uuid() }),

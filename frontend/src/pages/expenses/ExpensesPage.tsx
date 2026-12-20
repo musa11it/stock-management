@@ -25,6 +25,7 @@ import { getErrorMessage } from '@/lib/apiClient';
 import { personLabel } from '@/lib/roleLabel';
 import { ExpenseReceiptModal } from '@/components/receipt/ExpenseReceipt';
 import type { Expense, ExpenseCategory } from '@/types';
+import { dateTime, money } from '@/lib/format';
 
 const categories: { value: ExpenseCategory; label: string }[] = [
   { value: 'SALARY', label: 'Salary / Staff Payment' },
@@ -87,7 +88,7 @@ export default function ExpensesPage() {
     onSuccess: () => {
       toast.success('Expense recorded and paid successfully');
       queryClient.invalidateQueries({ queryKey: ['expenses'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['overview'] });
       setIsCreateOpen(false);
     },
     onError: (err) => toast.error(getErrorMessage(err)),
@@ -97,9 +98,9 @@ export default function ExpensesPage() {
     { header: 'Reference #', accessor: (e) => <span className="font-medium text-slate-900">{e.expenseNumber}</span> },
     { header: 'Category', accessor: (e) => <Badge tone="slate">{categoryLabel[e.category]}</Badge> },
     { header: 'Paid to', accessor: (e) => recipientDisplay(e) },
-    { header: 'Amount', accessor: (e) => Number(e.amount).toLocaleString() },
+    { header: 'Amount', accessor: (e) => money(e.amount) },
     { header: 'Paid by', accessor: (e) => personLabel(e.createdBy) },
-    { header: 'Date', accessor: (e) => new Date(e.createdAt).toLocaleString() },
+    { header: 'Date', accessor: (e) => dateTime(e.createdAt) },
     { header: 'Status', accessor: () => <Badge tone="green">Paid</Badge> },
     {
       header: '',

@@ -17,6 +17,7 @@ import { Pagination } from '@/components/ui/Pagination';
 import { returnCrud, decideReturn } from '@/services/return.service';
 import { getErrorMessage } from '@/lib/apiClient';
 import type { PurchaseReturn, ReturnStatus } from '@/types';
+import { date } from '@/lib/format';
 
 // APPROVED isn't reachable from this app's flow (decideReturn jumps REQUESTED -> COMPLETED/REJECTED
 // in one step - see backend return.service.ts) but the tone map stays exhaustive for the type.
@@ -54,16 +55,16 @@ export default function ReturnsPage() {
   const columns: Column<PurchaseReturn>[] = [
     { header: 'Return #', accessor: (r) => <span className="font-medium text-slate-900">{r.returnNumber}</span> },
     { header: 'Purchase order', accessor: (r) => r.purchase.purchaseNumber },
-    { header: 'Supplier', accessor: (r) => r.supplier.name },
+    { header: 'Vendor', accessor: (r) => r.supplier.name },
     { header: 'Requested by', accessor: (r) => `${r.requestedBy.firstName} ${r.requestedBy.lastName}` },
-    { header: 'Date', accessor: (r) => new Date(r.createdAt).toLocaleDateString() },
+    { header: 'Date', accessor: (r) => date(r.createdAt) },
     { header: 'Items', accessor: (r) => r.items.length },
     { header: 'Status', accessor: (r) => <Badge tone={statusTone[r.status]}>{r.status}</Badge> },
   ];
 
   return (
     <div>
-      <PageHeader title="Returns" description="Received goods sent back to suppliers - damaged, expired, wrong or poor quality items." />
+      <PageHeader title="Returns" description="Received goods sent back to vendors - damaged, expired, wrong or poor quality items." />
 
       <Card>
         <div className="border-b border-slate-100 p-4">
@@ -115,6 +116,7 @@ export default function ReturnsPage() {
             {selected.notes && <p className="col-span-2">Notes: {selected.notes}</p>}
           </div>
           <div className="overflow-hidden rounded-lg border border-slate-200">
+            <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50 text-slate-500">
@@ -137,6 +139,7 @@ export default function ReturnsPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
 
           {selected.status === 'REQUESTED' && (

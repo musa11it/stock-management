@@ -20,7 +20,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(({ className, e
         ref={ref}
         id={selectId}
         className={cn(
-          'block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm',
+          'block w-full rounded-lg border border-slate-300 bg-white min-h-11 px-3 py-2 text-base text-slate-900 shadow-sm sm:min-h-10 sm:text-sm',
           'focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20',
           error && 'border-red-400 focus:border-red-500 focus:ring-red-500/20',
           props.disabled && 'cursor-not-allowed bg-slate-50 text-slate-500',

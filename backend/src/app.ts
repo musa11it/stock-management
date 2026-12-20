@@ -35,6 +35,11 @@ export function createApp(): Application {
     legacyHeaders: false,
   });
   app.use(env.apiPrefix, limiter);
+  // Slows down password guessing; successful sign-ins don't count.
+  app.use(
+    `${env.apiPrefix}/auth/login`,
+    rateLimit({ windowMs: env.rateLimit.windowMs, max: 20, skipSuccessfulRequests: true, standardHeaders: true, legacyHeaders: false }),
+  );
 
   app.get('/health', (_req, res) => sendSuccess(res, { status: 'ok', timestamp: new Date().toISOString() }, 'Service healthy'));
 

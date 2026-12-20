@@ -24,6 +24,7 @@ import { productService, warehouseService } from '@/services/catalog.service';
 import { getErrorMessage } from '@/lib/apiClient';
 import type { Wastage, WastageStatus } from '@/types';
 import { useProductAssignments, filterProductsForWarehouse } from '@/hooks/useProductAssignments';
+import { date } from '@/lib/format';
 
 const statusTone: Record<WastageStatus, 'slate' | 'amber' | 'green' | 'red'> = {
   PENDING: 'amber',
@@ -60,7 +61,7 @@ export default function WastagePage() {
       toast.success('Wastage report recorded successfully');
       queryClient.invalidateQueries({ queryKey: ['wastage'] });
       queryClient.invalidateQueries({ queryKey: ['inventory'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['overview'] });
       setIsCreateOpen(false);
     },
     onError: (err) => toast.error(getErrorMessage(err)),
@@ -72,7 +73,7 @@ export default function WastagePage() {
       toast.success(vars.approve ? 'Wastage approved and stock updated' : 'Wastage rejected');
       queryClient.invalidateQueries({ queryKey: ['wastage'] });
       queryClient.invalidateQueries({ queryKey: ['inventory'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['overview'] });
     },
     onError: (err) => toast.error(getErrorMessage(err)),
   });
@@ -83,7 +84,7 @@ export default function WastagePage() {
     { header: 'Reason', accessor: (w) => w.reason },
     { header: 'Items', accessor: (w) => w.items.length },
     { header: 'Reported by', accessor: (w) => `${w.createdBy.firstName} ${w.createdBy.lastName}` },
-    { header: 'Date', accessor: (w) => new Date(w.createdAt).toLocaleDateString() },
+    { header: 'Date', accessor: (w) => date(w.createdAt) },
     { header: 'Status', accessor: (w) => <Badge tone={statusTone[w.status]}>{w.status}</Badge> },
     {
       header: '',

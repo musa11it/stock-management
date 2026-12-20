@@ -5,17 +5,11 @@ import { DashboardLayout } from '@/layouts/DashboardLayout';
 import { ProtectedRoute } from '@/routes/ProtectedRoute';
 import { PermissionRoute } from '@/routes/PermissionRoute';
 import { PageSpinner } from '@/components/ui/Spinner';
+import { HomeRedirect } from '@/routes/HomeRedirect';
 
-const LandingPage = lazy(() => import('@/pages/public/LandingPage'));
 const LoginPage = lazy(() => import('@/pages/auth/LoginPage'));
-const RegisterPage = lazy(() => import('@/pages/auth/RegisterPage'));
-const ForgotPasswordPage = lazy(() => import('@/pages/auth/ForgotPasswordPage'));
 
 const DashboardPage = lazy(() => import('@/pages/dashboard/DashboardPage'));
-
-const OrderPage = lazy(() => import('@/pages/order/OrderPage'));
-const MyOrdersPage = lazy(() => import('@/pages/order/MyOrdersPage'));
-const OrderDetailPage = lazy(() => import('@/pages/order/OrderDetailPage'));
 
 const ProductsPage = lazy(() => import('@/pages/products/ProductsPage'));
 const CategoriesPage = lazy(() => import('@/pages/categories/CategoriesPage'));
@@ -34,7 +28,6 @@ const ReturnsPage = lazy(() => import('@/pages/returns/ReturnsPage'));
 
 const WastagePage = lazy(() => import('@/pages/wastage/WastagePage'));
 const RecipesPage = lazy(() => import('@/pages/recipes/RecipesPage'));
-const MenuPage = lazy(() => import('@/pages/menu/MenuPage'));
 const SalesPage = lazy(() => import('@/pages/sales/SalesPage'));
 const ProductionPage = lazy(() => import('@/pages/production/ProductionPage'));
 
@@ -45,11 +38,8 @@ const UsersPage = lazy(() => import('@/pages/users/UsersPage'));
 const RolesPage = lazy(() => import('@/pages/roles/RolesPage'));
 const AuditLogsPage = lazy(() => import('@/pages/audit-logs/AuditLogsPage'));
 
-const InventoryReportPage = lazy(() => import('@/pages/reports/InventoryReportPage'));
-const PurchasesReportPage = lazy(() => import('@/pages/reports/PurchasesReportPage'));
-const SalesReportPage = lazy(() => import('@/pages/reports/SalesReportPage'));
-const WastageReportPage = lazy(() => import('@/pages/reports/WastageReportPage'));
-
+const ReportsPage = lazy(() => import('@/pages/reports/ReportsPage'));
+const MorePage = lazy(() => import('@/pages/more/MorePage'));
 const SettingsPage = lazy(() => import('@/pages/settings/SettingsPage'));
 
 const NotFoundPage = lazy(() => import('@/pages/errors/NotFoundPage'));
@@ -59,12 +49,10 @@ function App() {
   return (
     <Suspense fallback={<PageSpinner />}>
       <Routes>
-        <Route path="/" element={<LandingPage />} />
+        <Route path="/" element={<HomeRedirect />} />
 
         <Route element={<AuthLayout />}>
           <Route path="/login" element={<LoginPage />} />
-          <Route path="/register" element={<RegisterPage />} />
-          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         </Route>
 
         <Route path="/403" element={<ForbiddenPage />} />
@@ -73,14 +61,6 @@ function App() {
           <Route element={<DashboardLayout />}>
             <Route element={<PermissionRoute permission="reports.read" />}>
               <Route path="/dashboard" element={<DashboardPage />} />
-            </Route>
-
-            <Route element={<PermissionRoute permission="orders.create" />}>
-              <Route path="/order" element={<OrderPage />} />
-            </Route>
-            <Route element={<PermissionRoute permission="orders.read" />}>
-              <Route path="/orders" element={<MyOrdersPage />} />
-              <Route path="/orders/:id" element={<OrderDetailPage />} />
             </Route>
 
             <Route element={<PermissionRoute permission="products.read" />}>
@@ -124,9 +104,6 @@ function App() {
             <Route element={<PermissionRoute permission="recipes.read" />}>
               <Route path="/recipes" element={<RecipesPage />} />
             </Route>
-            <Route element={<PermissionRoute permission="menu.read" />}>
-              <Route path="/menu" element={<MenuPage />} />
-            </Route>
             <Route element={<PermissionRoute permission="sales.read" />}>
               <Route path="/sales" element={<SalesPage />} />
             </Route>
@@ -152,12 +129,10 @@ function App() {
             </Route>
 
             <Route element={<PermissionRoute permission="reports.read" />}>
-              <Route path="/reports/inventory" element={<InventoryReportPage />} />
-              <Route path="/reports/purchases" element={<PurchasesReportPage />} />
-              <Route path="/reports/sales" element={<SalesReportPage />} />
-              <Route path="/reports/wastage" element={<WastageReportPage />} />
+              <Route path="/reports" element={<ReportsPage />} />
             </Route>
 
+            <Route path="/more" element={<MorePage />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Route>
         </Route>
@@ -169,5 +144,4 @@ function App() {
 }
 
 export default App;
-
 

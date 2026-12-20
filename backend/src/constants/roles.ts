@@ -5,7 +5,7 @@
  * column (not a DB enum - see schema.prisma comment on the Role model) precisely so a new custom
  * role can be created at runtime; this constant is just the fixed set the app bootstraps with.
  */
-export const BUILT_IN_ROLES = ['SUPER_ADMIN', 'MANAGER', 'STAFF', 'RETAIL_USER'] as const;
+export const BUILT_IN_ROLES = ['SUPER_ADMIN', 'MANAGER', 'STAFF'] as const;
 export type BuiltInRoleName = (typeof BUILT_IN_ROLES)[number];
 
 /** The wildcard permission key: holding it grants every permission (see resolveAccess()). */

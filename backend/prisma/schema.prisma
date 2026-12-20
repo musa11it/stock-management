@@ -1,4 +1,4 @@
-// Restaurant Stock Management System - Database Schema
+// Stock Manager - Database Schema
 generator client {
   provider      = "prisma-client-js"
   // "native" keeps local dev/CI (Windows/Mac/Linux) working exactly as before; rhel-openssl-3.0.x
@@ -155,6 +155,7 @@ model User {
   expensesReceived   Expense[]         @relation("ExpenseRecipient")
   productionsCreated Production[]      @relation("ProductionCreatedBy")
   auditLogs          AuditLog[]
+  payments           Payment[]         @relation("PaymentCreatedBy")
   notifications      Notification[]
 
   requisitionsRequested  Requisition[]      @relation("RequisitionRequestedBy")
@@ -204,6 +205,7 @@ model Unit {
   // see ProductPurchaseUnit and PurchaseItem.purchaseUnitId.
   productPurchaseUnits ProductPurchaseUnit[]
   purchaseItems        PurchaseItem[]
+  saleItems            SaleItem[]
 
   @@map("units")
 }
@@ -271,6 +273,7 @@ model Product {
   requisitionItems   RequisitionItem[]
   returnItems        ReturnItem[]
   GoodsReceiptItem   GoodsReceiptItem[]
+  saleItems          SaleItem[]
 
   @@index([categoryId])
   @@index([unitId])
@@ -548,6 +551,8 @@ model ProductPurchaseUnit {
   // Piece". Always relative to the product's CURRENT base unit - editing Product.unitId later
   // does not retroactively reinterpret this number.
   conversionFactor Decimal  @db.Decimal(14, 4)
+  // Price when sold in this unit (e.g. a box). Null = the base selling price x conversionFactor.
+  sellingPrice     Decimal? @db.Decimal(14, 2)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -582,6 +587,8 @@ model Purchase {
   tax            Decimal        @default(0) @db.Decimal(14, 2)
   discount       Decimal        @default(0) @db.Decimal(14, 2)
   total          Decimal        @default(0) @db.Decimal(14, 2)
+  // Sum of this purchase's Payment rows - what has been paid to the vendor so far.
+  amountPaid     Decimal        @default(0) @db.Decimal(14, 2)
   notes          String?
   createdById    String
   receivedAt     DateTime?
@@ -597,6 +604,7 @@ model Purchase {
   // against it.
   goodsReceipts GoodsReceipt[]
   returns       PurchaseReturn[]
+  payments      Payment[]
 
   @@index([supplierId])
   @@index([warehouseId])
@@ -1067,7 +1075,10 @@ model Sale {
   status        SaleStatus    @default(COMPLETED)
   source        SaleSource    @default(POS)
   customerName  String?
+  customerPhone String?
   customerId    String?
+  // Sum of this sale's Payment rows. total - amountPaid is what the customer still owes.
+  amountPaid    Decimal       @default(0) @db.Decimal(14, 2)
   createdById   String
   // Who accepted/confirmed the order (moved it to COMPLETED) and when - a POS sale is
   // considered self-confirmed by its creator at creation time; an online order is confirmed
@@ -1082,6 +1093,7 @@ model Sale {
   confirmedBy User?      @relation("SaleConfirmedBy", fields: [confirmedById], references: [id])
   customer    User?      @relation("SaleCustomer", fields: [customerId], references: [id])
   items       SaleItem[]
+  payments    Payment[]
 
   @@index([warehouseId])
   @@index([status])
@@ -1093,17 +1105,50 @@ model Sale {
 model SaleItem {
   id         String  @id @default(uuid())
   saleId     String
-  menuItemId String
-  quantity   Int
-  unitPrice  Decimal @db.Decimal(14, 2)
-  total      Decimal @db.Decimal(14, 2)
+  // Sales made before direct product selling point at a MenuItem; new ones at a Product.
+  menuItemId String?
+  productId  String?
+  // Quantity in the unit it was sold in (unitId); quantity x conversionFactor = base-unit stock.
+  quantity         Decimal @db.Decimal(14, 3)
+  unitId           String?
+  conversionFactor Decimal @default(1) @db.Decimal(14, 4)
+  unitPrice        Decimal @db.Decimal(14, 2)
+  total            Decimal @db.Decimal(14, 2)
+  // Cost per sold unit at the moment of sale, so later price changes never rewrite past profit.
+  unitCost         Decimal @default(0) @db.Decimal(14, 4)
+  // The exact batches taken, so cancelling puts the same stock (and expiry dates) back.
+  stockTaken       Json?
 
-  sale     Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
-  menuItem MenuItem @relation(fields: [menuItemId], references: [id])
+  sale     Sale      @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  menuItem MenuItem? @relation(fields: [menuItemId], references: [id])
+  product  Product?  @relation(fields: [productId], references: [id])
+  unit     Unit?     @relation(fields: [unitId], references: [id])
 
   @@index([saleId])
   @@index([menuItemId])
+  @@index([productId])
   @@map("sale_items")
+}
+
+// Money actually received from a customer (saleId) or paid to a vendor (purchaseId).
+model Payment {
+  id          String        @id @default(uuid())
+  saleId      String?
+  purchaseId  String?
+  amount      Decimal       @db.Decimal(14, 2)
+  method      PaymentMethod @default(CASH)
+  note        String?
+  createdById String
+  createdAt   DateTime      @default(now())
+
+  sale      Sale?     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  purchase  Purchase? @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  createdBy User      @relation("PaymentCreatedBy", fields: [createdById], references: [id])
+
+  @@index([saleId])
+  @@index([purchaseId])
+  @@index([createdAt])
+  @@map("payments")
 }
 
 // ==========================================================================

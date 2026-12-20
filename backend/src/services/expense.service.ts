@@ -31,8 +31,8 @@ export async function createExpense(input: CreateExpenseInput, actorId: string) 
     }
     const recipient = await prisma.user.findUnique({ where: { id: input.recipientUserId }, include: { role: true } });
     if (!recipient) throw AppError.badRequest('Selected recipient not found', 'INVALID_RECIPIENT');
-    if (recipient.role.name !== 'STAFF' && recipient.role.name !== 'MANAGER') {
-      throw AppError.badRequest('Salary payments can only be made to an existing staff or manager account', 'INVALID_RECIPIENT_ROLE');
+    if (recipient.role.name === 'RETAIL_USER') {
+      throw AppError.badRequest('Salary payments can only be made to an existing team member account', 'INVALID_RECIPIENT_ROLE');
     }
     recipientUserId = recipient.id;
   } else {

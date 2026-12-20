@@ -204,7 +204,7 @@ export async function cancelRequisition(id: string, actorId: string) {
 export async function recomputeRequisitionStatus(tx: TxClient, requisitionId: string): Promise<void> {
   const requisition = await tx.requisition.findUnique({ where: { id: requisitionId }, include: { items: true } });
   if (!requisition) return;
-  if (!['APPROVED', 'PARTIALLY_PURCHASED', 'PARTIALLY_FULFILLED'].includes(requisition.status)) return;
+  if (!['APPROVED', 'PARTIALLY_PURCHASED', 'PARTIALLY_FULFILLED', 'FULLY_PURCHASED', 'FULFILLED'].includes(requisition.status)) return;
 
   // Covered = purchased on a PO + given from existing stock. Purchase-only requisitions keep the
   // original *_PURCHASED statuses; once any stock was issued they read *_FULFILLED instead.
@@ -220,7 +220,7 @@ export async function recomputeRequisitionStatus(tx: TxClient, requisitionId: st
       ? anyIssued
         ? 'PARTIALLY_FULFILLED'
         : 'PARTIALLY_PURCHASED'
-      : requisition.status;
+      : 'APPROVED'; // nothing covered any more (its purchase was cancelled)
 
   if (status !== requisition.status) {
     await tx.requisition.update({ where: { id: requisitionId }, data: { status } });

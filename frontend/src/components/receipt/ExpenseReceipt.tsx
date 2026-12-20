@@ -2,6 +2,8 @@ import { Download, Printer } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
+import { APP_NAME } from '@/config/app';
+import { money, dateTime } from '@/lib/format';
 import { personLabel } from '@/lib/roleLabel';
 import type { Expense, ExpenseCategory } from '@/types';
 
@@ -28,8 +30,7 @@ export function ExpenseReceiptContent({ expense }: { expense: Expense }) {
   return (
     <div id="receipt-print-area" className="bg-white p-2 text-sm text-slate-900 print:p-8">
       <div className="mb-4 text-center">
-        <p className="text-lg font-bold tracking-tight">Restaurant Stock</p>
-        <p className="text-xs text-slate-500">Restaurant Stock Management System</p>
+        <p className="text-lg font-bold tracking-tight">{APP_NAME}</p>
         <p className="mt-1 text-sm font-medium text-slate-700">Payment Receipt</p>
       </div>
 
@@ -40,7 +41,7 @@ export function ExpenseReceiptContent({ expense }: { expense: Expense }) {
         </div>
         <div className="flex justify-between">
           <span className="text-slate-500">Date</span>
-          <span>{new Date(expense.createdAt).toLocaleString()}</span>
+          <span>{dateTime(expense.createdAt)}</span>
         </div>
         <div className="flex justify-between">
           <span className="text-slate-500">Category</span>
@@ -65,7 +66,7 @@ export function ExpenseReceiptContent({ expense }: { expense: Expense }) {
 
       <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-semibold text-slate-900">
         <span>Amount</span>
-        <span>{Number(expense.amount).toLocaleString()}</span>
+        <span>{money(expense.amount)}</span>
       </div>
 
       <div className="mt-4 space-y-1 border-t border-dashed border-slate-300 pt-3 text-xs text-slate-500">
@@ -77,57 +78,16 @@ export function ExpenseReceiptContent({ expense }: { expense: Expense }) {
   );
 }
 
-function buildExpenseReceiptHtml(expense: Expense): string {
-  return `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>Payment Receipt ${expense.expenseNumber}</title>
-<style>
-  body { font-family: -apple-system, Segoe UI, Roboto, sans-serif; max-width: 420px; margin: 24px auto; color: #0f172a; font-size: 13px; }
-  h1 { font-size: 18px; text-align: center; margin-bottom: 2px; }
-  .subtitle { text-align: center; color: #64748b; font-size: 11px; margin-bottom: 2px; }
-  .kind { text-align: center; font-weight: 600; margin-bottom: 16px; }
-  .meta { border-top: 1px dashed #cbd5e1; border-bottom: 1px dashed #cbd5e1; padding: 12px 0; margin-bottom: 16px; }
-  .row { display: flex; justify-content: space-between; padding: 2px 0; }
-  .label { color: #64748b; }
-  .desc { margin-bottom: 16px; font-size: 12px; }
-  .amount-row { display: flex; justify-content: space-between; font-weight: 600; font-size: 16px; border-top: 1px solid #e2e8f0; padding-top: 8px; }
-  .footer { border-top: 1px dashed #cbd5e1; margin-top: 16px; padding-top: 10px; color: #64748b; font-size: 11px; }
-  .thanks { text-align: center; color: #94a3b8; font-size: 11px; margin-top: 18px; }
-</style>
-</head>
-<body>
-  <h1>Restaurant Stock</h1>
-  <p class="subtitle">Restaurant Stock Management System</p>
-  <p class="kind">Payment Receipt</p>
-  <div class="meta">
-    <div class="row"><span class="label">Reference #</span><span>${expense.expenseNumber}</span></div>
-    <div class="row"><span class="label">Date</span><span>${new Date(expense.createdAt).toLocaleString()}</span></div>
-    <div class="row"><span class="label">Category</span><span>${categoryLabel[expense.category]}</span></div>
-    <div class="row"><span class="label">Paid to</span><span>${recipientLabel(expense)}</span></div>
-    <div class="row"><span class="label">Status</span><span>Paid</span></div>
-  </div>
-  ${expense.description ? `<div class="desc"><span class="label">Description</span><br>${expense.description}</div>` : ''}
-  <div class="amount-row"><span>Amount</span><span>${Number(expense.amount).toLocaleString()}</span></div>
-  <div class="footer">
-    <p>Paid by: ${personLabel(expense.createdBy)}</p>
-  </div>
-  <p class="thanks">This is an internal payment record.</p>
-</body>
-</html>`;
-}
-
+/** Saves the receipt as a standalone page, built from what is on screen. */
 function downloadExpenseReceipt(expense: Expense) {
-  const html = buildExpenseReceiptHtml(expense);
-  const blob = new Blob([html], { type: 'text/html' });
-  const url = URL.createObjectURL(blob);
+  const content = document.getElementById('receipt-print-area')?.innerHTML ?? '';
+  const styles = [...document.querySelectorAll('style, link[rel="stylesheet"]')].map((el) => el.outerHTML).join('');
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><base href="${window.location.origin}/"><title>Payment receipt</title>${styles}</head><body style="max-width:420px;margin:24px auto;padding:0 12px">${content}</body></html>`;
+  const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
   const link = document.createElement('a');
   link.href = url;
   link.download = `payment-receipt-${expense.expenseNumber}.html`;
-  document.body.appendChild(link);
   link.click();
-  link.remove();
   URL.revokeObjectURL(url);
 }
 

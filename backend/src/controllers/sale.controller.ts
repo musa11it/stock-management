@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { asyncHandler } from '../utils/asyncHandler';
 import { sendSuccess } from '../utils/apiResponse';
 import * as saleService from '../services/sale.service';
+import { recordSalePayment } from '../services/payment.service';
 
 export const list = asyncHandler(async (req: Request, res: Response) => {
   const { data, meta } = await saleService.listSales(req.query as unknown as Parameters<typeof saleService.listSales>[0]);
@@ -17,11 +18,9 @@ export const create = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const cancel = asyncHandler(async (req: Request, res: Response) => {
-  sendSuccess(res, await saleService.cancelSale(req.params.id, req.user!.sub), 'Sale cancelled and stock reversed');
+  sendSuccess(res, await saleService.cancelSale(req.params.id, req.user!.sub), 'Sale cancelled and stock returned');
 });
 
-export const updateStatus = asyncHandler(async (req: Request, res: Response) => {
-  const sale = await saleService.updateSaleStatus(req.params.id, req.body.status, req.user!.sub);
-  const message = req.body.status === 'CANCELLED' ? 'Order cancelled and stock reversed' : 'Order marked as fulfilled';
-  sendSuccess(res, sale, message);
+export const pay = asyncHandler(async (req: Request, res: Response) => {
+  sendSuccess(res, await recordSalePayment(req.params.id, req.body, req.user!.sub), 'Payment recorded', 201);
 });

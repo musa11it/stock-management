@@ -14,6 +14,7 @@ import { listAuditLogs } from '@/services/auditLog.service';
 import { getErrorMessage } from '@/lib/apiClient';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import type { AuditLog } from '@/types';
+import { dateTime } from '@/lib/format';
 
 function actionTone(action: string): 'green' | 'red' | 'amber' | 'blue' {
   if (action.includes('DELETE') || action.includes('REJECT') || action.includes('CANCEL')) return 'red';
@@ -33,7 +34,7 @@ export default function AuditLogsPage() {
   });
 
   const columns: Column<AuditLog>[] = [
-    { header: 'Date', accessor: (l) => new Date(l.createdAt).toLocaleString() },
+    { header: 'Date', accessor: (l) => dateTime(l.createdAt) },
     { header: 'Action', accessor: (l) => <Badge tone={actionTone(l.action)}>{l.action.replace(/_/g, ' ')}</Badge> },
     { header: 'Entity', accessor: (l) => l.entity },
     { header: 'User', accessor: (l) => (l.user ? `${l.user.firstName} ${l.user.lastName}` : <span className="text-slate-400">System</span>) },

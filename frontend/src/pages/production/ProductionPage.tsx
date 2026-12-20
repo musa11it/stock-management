@@ -5,7 +5,7 @@ import { formResolver } from '@/lib/zodForm';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
-import { Plus, Trash2, Factory, Check, Ban, ChefHat, Tag } from 'lucide-react';
+import { Plus, Trash2, Factory, Check, Ban, Layers } from 'lucide-react';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Can } from '@/components/common/Can';
 import { Card } from '@/components/ui/Card';
@@ -23,10 +23,11 @@ import { Badge } from '@/components/ui/Badge';
 import { Pagination } from '@/components/ui/Pagination';
 import { productionCrud, listProductions, completeProduction, cancelProduction } from '@/services/production.service';
 import { productService, warehouseService } from '@/services/catalog.service';
-import { recipeService, listProductForSale } from '@/services/recipe.service';
+import { recipeService } from '@/services/recipe.service';
 import { getErrorMessage } from '@/lib/apiClient';
 import { useProductAssignments, filterProductsForWarehouse } from '@/hooks/useProductAssignments';
 import type { Production, ProductionStatus } from '@/types';
+import { date } from '@/lib/format';
 
 const statusTone: Record<ProductionStatus, 'slate' | 'amber' | 'green' | 'red'> = {
   DRAFT: 'amber',
@@ -37,7 +38,7 @@ const statusTone: Record<ProductionStatus, 'slate' | 'amber' | 'green' | 'red'> 
 const materialSchema = z.object({
   productId: z.string().uuid('Select a product'),
   quantity: z.coerce.number().positive('Must be > 0'),
-  // Defaults to "Raw materials from" for new rows, but each row can be pointed at a different
+  // Defaults to "Materials from" for new rows, but each row can be pointed at a different
   // warehouse - a single run can pull materials from more than one place.
   warehouseId: z.string().uuid('Select a warehouse'),
 });
@@ -45,8 +46,7 @@ const schema = z.object({
   finishedProductId: z.string().uuid('Select the product being produced'),
   plannedQuantity: z.coerce.number().positive('Must be greater than 0'),
   sourceWarehouseId: z.string().uuid('Select where raw materials come from'),
-  // Optional: defaults to Finished Goods Store server-side (see production.service.ts
-  // createProduction) if left blank, so the user is never required to pick this.
+  // Optional: the server uses the main store when left blank.
   destinationWarehouseId: z.string().uuid('Select where the finished product goes').optional().or(z.literal('')),
   notes: z.string().optional(),
   materials: z.array(materialSchema).min(1, 'Add at least one raw material'),
@@ -66,23 +66,17 @@ export default function ProductionPage() {
     queryFn: () => listProductions({ page, limit: 15, status: status || undefined }),
   });
 
-  // Split by classification (Product.type) so this page never lets a raw material be picked as
-  // the thing being produced, or a finished/direct-sale product be picked as an ingredient.
-  const { data: finishedProducts } = useQuery({
-    queryKey: ['products', 'all', 'FINISHED_PRODUCT'],
-    queryFn: () => productService.list({ limit: 200, type: 'FINISHED_PRODUCT' }),
-  });
-  const { data: rawMaterials } = useQuery({
-    queryKey: ['products', 'all', 'RAW_MATERIAL'],
-    queryFn: () => productService.list({ limit: 200, type: 'RAW_MATERIAL' }),
-  });
+  // Unclassified products can be either; classified ones only the matching side (server rule).
+  const { data: allProducts } = useQuery({ queryKey: ['products', 'all'], queryFn: () => productService.list({ limit: 500, isActive: true }) });
+  const finishedProducts = allProducts && { data: allProducts.data.filter((p) => !p.type || p.type === 'FINISHED_PRODUCT') };
+  const rawMaterials = allProducts && { data: allProducts.data.filter((p) => !p.type || p.type === 'RAW_MATERIAL') };
   const { data: warehouses } = useQuery({ queryKey: ['warehouses', 'all'], queryFn: () => warehouseService.list({ limit: 100 }) });
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ['production'] });
     queryClient.invalidateQueries({ queryKey: ['inventory'] });
     queryClient.invalidateQueries({ queryKey: ['stock-movements'] });
-    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    queryClient.invalidateQueries({ queryKey: ['overview'] });
   };
 
   const createMutation = useMutation({
@@ -118,16 +112,6 @@ export default function ProductionPage() {
     },
   });
 
-  const listForSaleMutation = useMutation({
-    mutationFn: (productId: string) => listProductForSale(productId),
-    onSuccess: () => {
-      toast.success('Listed for sale - it now appears on the Menu, ready to sell');
-      invalidateAll();
-      queryClient.invalidateQueries({ queryKey: ['menu'] });
-    },
-    onError: (err) => toast.error(getErrorMessage(err)),
-  });
-
   const columns: Column<Production>[] = [
     { header: 'Production #', accessor: (p) => <span className="font-medium text-slate-900">{p.productionNumber}</span> },
     { header: 'Finished product', accessor: (p) => p.finishedProduct.name },
@@ -146,7 +130,7 @@ export default function ProductionPage() {
     },
     { header: 'From → To', accessor: (p) => `${p.sourceWarehouse.name} → ${p.destinationWarehouse.name}` },
     { header: 'Created by', accessor: (p) => `${p.createdBy.firstName} ${p.createdBy.lastName}` },
-    { header: 'Date', accessor: (p) => new Date(p.createdAt).toLocaleDateString() },
+    { header: 'Date', accessor: (p) => date(p.createdAt) },
     { header: 'Status', accessor: (p) => <Badge tone={statusTone[p.status]}>{p.status}</Badge> },
     {
       header: '',
@@ -179,30 +163,6 @@ export default function ProductionPage() {
             </Can>
           );
         }
-        if (p.status === 'COMPLETED') {
-          return p.finishedProduct.directSaleMenuItem ? (
-            <Link to="/menu" className="flex items-center justify-end gap-1 text-xs font-medium text-emerald-600 hover:underline">
-              <Tag className="h-3.5 w-3.5" /> Listed for sale
-            </Link>
-          ) : (
-            <Can permission="menu.create">
-              <div className="flex justify-end">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  isLoading={listForSaleMutation.isPending && listForSaleMutation.variables === p.finishedProductId}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    listForSaleMutation.mutate(p.finishedProductId);
-                  }}
-                >
-                  <Tag className="h-3.5 w-3.5" /> List for Sale
-                </Button>
-              </div>
-            </Can>
-          );
-        }
         return null;
       },
     },
@@ -212,7 +172,7 @@ export default function ProductionPage() {
     <div>
       <PageHeader
         title="Production"
-        description="Turn raw materials into finished products - plan a run, then confirm it once you know what actually came out."
+        description="Turn materials into finished items - plan a run, then confirm it once you know what actually came out."
         action={
           <Can permission="production.create">
             <Button onClick={() => setIsCreateOpen(true)}>
@@ -311,11 +271,8 @@ function CreateProductionModal({
   onClose: () => void;
   onSubmit: (values: FormValues) => void;
 }) {
-  // Finished output defaults to Finished Goods Store (created on first use if it doesn't exist
-  // yet - see backend warehouse.service.ts getFinishedGoodsWarehouseId) so the user is never
-  // required to pick a destination every time; still just a normal, editable Select below for
-  // the rare business that wants somewhere else.
-  const finishedGoodsWarehouse = warehouses.find((w) => w.name === 'Finished Goods Store');
+  // Output goes to the main store unless another location is picked.
+  const mainStore = warehouses.find((w) => w.name === 'Main Store');
 
   const {
     register,
@@ -329,7 +286,7 @@ function CreateProductionModal({
     defaultValues: {
       plannedQuantity: 1,
       materials: [{ productId: '', quantity: 1, warehouseId: '' }],
-      destinationWarehouseId: finishedGoodsWarehouse?.id ?? '',
+      destinationWarehouseId: mainStore?.id ?? '',
     },
   });
   const { fields, append, remove, replace } = useFieldArray({ control, name: 'materials' });
@@ -376,10 +333,10 @@ function CreateProductionModal({
       }
     >
       <form id="production-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <Select
             label="Finished product"
-            hint="Only products classified as Finished Product (set on the product form) appear here."
+            hint="What this run makes."
             error={errors.finishedProductId?.message}
             {...register('finishedProductId')}
           >
@@ -400,7 +357,7 @@ function CreateProductionModal({
         </div>
         {finishedProducts.length === 0 && (
           <p className="text-xs text-amber-600">
-            No products are classified as Finished Product yet. Set a product's type from the{' '}
+            No products can be produced yet. Add one from the{' '}
             <Link to="/products" className="font-medium underline">
               Products page
             </Link>{' '}
@@ -411,31 +368,31 @@ function CreateProductionModal({
           (recipe ? (
             <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
               <div className="flex items-center gap-2 text-emerald-800">
-                <ChefHat className="h-4 w-4" />
+                <Layers className="h-4 w-4" />
                 <span>
-                  Recipe found: <span className="font-medium">{recipe.name}</span> ({recipe.ingredients.length} ingredient
+                  Assembly list found: <span className="font-medium">{recipe.name}</span> ({recipe.ingredients.length} material
                   {recipe.ingredients.length === 1 ? '' : 's'})
                 </span>
               </div>
               <Button type="button" size="sm" variant="outline" onClick={loadRecipe}>
-                Load recipe
+                Load list
               </Button>
             </div>
           ) : (
             matchingRecipes && (
               <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-                No recipe configured for this product. Add raw materials manually below, or{' '}
+                No assembly list for this product. Add materials below, or{' '}
                 <Link to="/recipes" className="font-medium underline">
-                  set up a recipe
+                  set up a list
                 </Link>{' '}
                 to reuse it next time.
               </div>
             )
           ))}
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <Select
-            label="Raw materials from"
+            label="Materials from"
             hint="Default warehouse for new material rows below - each row can still be pointed at a different one."
             error={errors.sourceWarehouseId?.message}
             {...register('sourceWarehouseId')}
@@ -457,7 +414,7 @@ function CreateProductionModal({
           </Select>
           <Select
             label="Finished product goes to"
-            hint="Defaults to Finished Goods Store - change only if this run should be stored somewhere else."
+            hint="Defaults to the main store."
             error={errors.destinationWarehouseId?.message}
             {...register('destinationWarehouseId')}
           >
@@ -472,7 +429,7 @@ function CreateProductionModal({
 
         <div>
           <div className="mb-2 flex items-center justify-between">
-            <p className="text-sm font-medium text-slate-700">Raw materials</p>
+            <p className="text-sm font-medium text-slate-700">Materials</p>
             <Button
               type="button"
               size="sm"
@@ -485,7 +442,7 @@ function CreateProductionModal({
           {errors.materials?.message && <p className="mb-2 text-xs text-red-600">{errors.materials.message}</p>}
           {rawMaterials.length === 0 && (
             <p className="mb-2 text-xs text-amber-600">
-              No products are classified as Raw Material yet. Set a product's type from the{' '}
+              No products can be used as material yet. Add one from the{' '}
               <Link to="/products" className="font-medium underline">
                 Products page
               </Link>{' '}
@@ -536,7 +493,7 @@ function CreateProductionModal({
                     </Button>
                   </div>
                   {rowWarehouseId && rowMaterialOptions.length === 0 && (
-                    <p className="mt-1 pl-1 text-xs text-amber-600">No Raw Material products are stocked in this warehouse yet.</p>
+                    <p className="mt-1 pl-1 text-xs text-amber-600">No materials are stocked in this warehouse yet.</p>
                   )}
                 </div>
               );

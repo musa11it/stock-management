@@ -13,7 +13,6 @@ describe('perishable product expiry and FEFO stock consumption', () => {
   let perishableId: string;
   let nonPerishableId: string;
   let supplierId: string;
-  let menuItemId: string;
 
   beforeAll(async () => {
     const user = await createTestUser('MANAGER'); // auto-approves wastage
@@ -41,11 +40,8 @@ describe('perishable product expiry and FEFO stock consumption', () => {
     }
     // Scoped to this test's own menuItem/products, not the whole (shared) Finished Goods Store
     // warehouse - other test files sell/waste in that same warehouse and must not be touched.
-    if (menuItemId) {
-      await prisma.sale.deleteMany({ where: { items: { some: { menuItemId } } } });
-      await prisma.saleItem.deleteMany({ where: { menuItemId } });
-      await prisma.recipe.deleteMany({ where: { menuItemId } });
-      await prisma.menuItem.deleteMany({ where: { id: menuItemId } });
+    if (perishableId) {
+      await prisma.sale.deleteMany({ where: { items: { some: { productId: perishableId } } } });
     }
     await prisma.recipeIngredient.deleteMany({ where: { productId: { in: [perishableId, nonPerishableId] } } });
     await prisma.wastage.deleteMany({ where: { items: { some: { productId: { in: [perishableId, nonPerishableId] } } } } });
@@ -122,13 +118,7 @@ describe('perishable product expiry and FEFO stock consumption', () => {
     });
     await prisma.inventory.update({ where: { productId_warehouseId: { productId: perishableId, warehouseId } }, data: { quantity: 5 } });
 
-    const menuItem = await prisma.menuItem.create({ data: { name: `Test Expiry Dish ${uniqueSuffix()}`, price: 1000 } });
-    menuItemId = menuItem.id;
-    await prisma.recipe.create({
-      data: { name: `Test Expiry Recipe ${uniqueSuffix()}`, menuItemId, ingredients: { create: [{ productId: perishableId, quantity: 1 }] } },
-    });
-
-    await expect(createSale({ items: [{ menuItemId, quantity: 1 }] }, userId)).rejects.toThrow(/expired/i);
+    await expect(createSale({ items: [{ productId: perishableId, quantity: 1, unitPrice: 1000 }] }, userId)).rejects.toThrow(/expired/i);
 
     const inventory = await prisma.inventory.findUnique({ where: { productId_warehouseId: { productId: perishableId, warehouseId } } });
     expect(inventory!.quantity.toNumber()).toBe(5); // untouched - the whole transaction rolled back

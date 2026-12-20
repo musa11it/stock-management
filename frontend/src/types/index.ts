@@ -1,5 +1,5 @@
 /** The 4 seeded starting roles - not an exhaustive list anymore (an admin can create custom roles), kept as a convenience type for UI that wants to special-case them. */
-export type BuiltInRoleName = 'SUPER_ADMIN' | 'MANAGER' | 'STAFF' | 'RETAIL_USER';
+export type BuiltInRoleName = 'SUPER_ADMIN' | 'MANAGER' | 'STAFF';
 /** Role names are free text now (see Role.isSystem) - this stays `string`, not a closed union. */
 export type RoleName = string;
 export type UserStatus = 'ACTIVE' | 'INACTIVE' | 'SUSPENDED';
@@ -54,12 +54,14 @@ export interface Warehouse {
 
 export type ProductType = 'RAW_MATERIAL' | 'FINISHED_PRODUCT' | 'DIRECT_SALE' | 'PACKAGING';
 
-/** A unit a supplier sells a Product in that isn't its base/stock unit - e.g. "Tray" for Eggs (base unit "Piece"), 1 Tray = 30 Piece. */
+/** Another unit a product is bought or sold in - e.g. "Box" for elbows counted in pieces, 1 Box = 50 Piece. */
 export interface ProductPurchaseUnit {
   id: string;
   productId: string;
   unitId: string;
   conversionFactor: string;
+  /** Price when sold in this unit; null = derived from the base selling price. */
+  sellingPrice?: string | null;
   unit: Unit;
 }
 
@@ -80,8 +82,6 @@ export interface Product {
   isPerishable: boolean;
   shelfLifeDays?: number | null;
   isActive: boolean;
-  /** The "List for Sale" menu wrapper for this product, if one has been created - see MenuPage/ProductionPage. */
-  directSaleMenuItem?: { id: string; name: string; isActive: boolean } | null;
   /** Alternate units a supplier sells this product in (e.g. Tray = 30 Piece) - see purchase creation. */
   purchaseUnits?: ProductPurchaseUnit[];
   inventories?: Inventory[];
@@ -101,7 +101,17 @@ export interface Inventory {
   warehouse: Warehouse;
 }
 
-export type StockMovementType = 'PURCHASE' | 'CONSUMPTION' | 'WASTAGE' | 'SALE' | 'ADJUSTMENT' | 'TRANSFER_OUT' | 'TRANSFER_IN';
+export type StockMovementType =
+  | 'PURCHASE'
+  | 'CONSUMPTION'
+  | 'WASTAGE'
+  | 'SALE'
+  | 'ADJUSTMENT'
+  | 'TRANSFER_OUT'
+  | 'TRANSFER_IN'
+  | 'PRODUCTION_CONSUME'
+  | 'PRODUCTION_YIELD'
+  | 'RETURN_TO_SUPPLIER';
 
 export interface StockMovement {
   id: string;
@@ -177,7 +187,20 @@ export interface PurchaseItem {
   product: Product;
 }
 
+export type PaymentMethod = 'CASH' | 'CARD' | 'MOBILE_MONEY' | 'BANK_TRANSFER' | 'OTHER';
+
+export interface Payment {
+  id: string;
+  amount: string;
+  method: PaymentMethod;
+  note?: string | null;
+  createdAt: string;
+  createdBy: { id: string; firstName: string; lastName: string };
+}
+
 export interface Purchase {
+  amountPaid: string;
+  payments?: Payment[];
   id: string;
   purchaseNumber: string;
   supplierId: string;
@@ -384,59 +407,15 @@ export interface Recipe {
   id: string;
   name: string;
   description?: string | null;
-  menuItemId?: string | null;
   /** Optional link to the finished Product it produces, so Production can load it. */
   finishedProductId?: string | null;
   finishedProduct?: Pick<Product, 'id' | 'name'> | null;
   ingredients: RecipeIngredient[];
 }
 
-export interface MenuItem {
-  id: string;
-  name: string;
-  description?: string | null;
-  price: string;
-  category?: string | null;
-  isActive: boolean;
-  imageUrl?: string | null;
-  recipe?: Recipe | null;
-}
 
-export type SaleStatus = 'PENDING' | 'COMPLETED' | 'CANCELLED';
-export type SaleSource = 'POS' | 'ONLINE';
-export type PaymentMethod = 'CASH' | 'CARD' | 'MOBILE_MONEY' | 'BANK_TRANSFER' | 'OTHER';
 
-export interface SaleItem {
-  id: string;
-  menuItemId: string;
-  quantity: number;
-  unitPrice: string;
-  total: string;
-  menuItem: MenuItem;
-}
 
-export interface Sale {
-  id: string;
-  saleNumber: string;
-  warehouseId: string;
-  subtotal: string;
-  discount: string;
-  tax: string;
-  total: string;
-  paymentMethod: PaymentMethod;
-  status: SaleStatus;
-  source: SaleSource;
-  customerName?: string | null;
-  customerId?: string | null;
-  createdAt: string;
-  /** When the order was accepted/confirmed (moved to COMPLETED) - null until then. */
-  confirmedAt?: string | null;
-  warehouse: Warehouse;
-  createdBy: { id: string; firstName: string; lastName: string; role: { name: RoleName } };
-  confirmedBy?: { id: string; firstName: string; lastName: string; role: { name: RoleName } } | null;
-  customer?: { id: string; firstName: string; lastName: string; email: string } | null;
-  items: SaleItem[];
-}
 
 export interface AuditLog {
   id: string;
@@ -618,4 +597,36 @@ export interface DashboardSummary {
   };
   recentStockMovements: StockMovement[];
   salesOverview: { date: string; total: number }[];
+}
+
+export type SaleStatus = 'PENDING' | 'COMPLETED' | 'CANCELLED';
+
+export interface SaleItem {
+  id: string;
+  quantity: string;
+  unitPrice: string;
+  total: string;
+  product?: Product | null;
+  unit?: Unit | null;
+  /** Only on sales recorded before products were sold directly. */
+  menuItem?: { name: string } | null;
+}
+
+export interface Sale {
+  id: string;
+  saleNumber: string;
+  status: SaleStatus;
+  subtotal: string;
+  tax: string;
+  discount: string;
+  total: string;
+  amountPaid: string;
+  paymentMethod: PaymentMethod;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  createdAt: string;
+  warehouse?: Warehouse | null;
+  createdBy: { id: string; firstName: string; lastName: string; role: { name: RoleName } };
+  items: SaleItem[];
+  payments: Payment[];
 }

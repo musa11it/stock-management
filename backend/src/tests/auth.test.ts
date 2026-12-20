@@ -1,6 +1,6 @@
 import { describe, it, expect, afterAll, beforeAll } from 'vitest';
-import { prisma, uniqueSuffix, ensureRole } from './helpers';
-import { register, login, changePassword } from '../services/auth.service';
+import { prisma, uniqueSuffix, createTestUser } from './helpers';
+import { login, changePassword } from '../services/auth.service';
 import { comparePassword, hashPassword } from '../utils/password';
 import { signAccessToken, verifyAccessToken } from '../utils/jwt';
 import { requirePermission } from '../middleware/authorize';
@@ -30,26 +30,14 @@ describe('auth service', () => {
   let userId: string;
 
   beforeAll(async () => {
-    await ensureRole('RETAIL_USER');
+    const user = await createTestUser('STAFF', 'login');
+    email = user.email;
+    userId = user.id;
   });
 
   afterAll(async () => {
     if (userId) await prisma.user.deleteMany({ where: { id: userId } });
     await prisma.$disconnect();
-  });
-
-  it('registers a new retail user with a hashed password and RETAIL_USER role', async () => {
-    email = `retail-${uniqueSuffix()}@example.com`;
-    const result = await register({ firstName: 'New', lastName: 'Customer', email, password: 'Password@123' });
-    userId = result.user.id;
-
-    expect(result.user.passwordHash).not.toBe('Password@123');
-    expect(result.accessToken).toBeTruthy();
-    expect(result.permissions).toEqual(['orders.create', 'orders.read']);
-  });
-
-  it('rejects duplicate email registration', async () => {
-    await expect(register({ firstName: 'Dup', lastName: 'User', email, password: 'Password@123' })).rejects.toThrow(/already exists/i);
   });
 
   it('rejects login with an incorrect password without revealing which field was wrong', async () => {

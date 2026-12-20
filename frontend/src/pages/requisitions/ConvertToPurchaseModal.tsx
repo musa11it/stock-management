@@ -18,6 +18,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { supplierService } from '@/services/catalog.service';
 import { getErrorMessage } from '@/lib/apiClient';
 import type { Product, Requisition, StockAvailability } from '@/types';
+import { money } from '@/lib/format';
 
 /** One requisition's contribution to a consolidated PO line - what keeps a "60kg flour" line traceable back to each requester. */
 interface AllocationBreakdown {
@@ -116,7 +117,7 @@ const convertSchema = z
   // A supplier is only needed when at least one product is actually being bought.
   .superRefine((values, ctx) => {
     if (values.lines.some((l) => l.quantity > 0) && !values.supplierId) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['supplierId'], message: 'Select a supplier' });
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['supplierId'], message: 'Select a vendor' });
     }
   });
 type ConvertFormValues = z.infer<typeof convertSchema>;
@@ -282,7 +283,7 @@ export function ConvertToPurchaseModal({ warehouseId, requisitions, onClose }: {
       queryClient.invalidateQueries({ queryKey: ['purchases'] });
       queryClient.invalidateQueries({ queryKey: ['inventory'] });
       queryClient.invalidateQueries({ queryKey: ['stock-movements'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['overview'] });
       onClose();
       if (purchase) navigate(`/purchases/${purchase.id}`);
     },
@@ -324,8 +325,8 @@ export function ConvertToPurchaseModal({ warehouseId, requisitions, onClose }: {
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          <Select label="Supplier" error={errors.supplierId?.message} {...register('supplierId')}>
-            <option value="">Select supplier</option>
+          <Select label="Vendor" error={errors.supplierId?.message} {...register('supplierId')}>
+            <option value="">Select vendor</option>
             {(suppliers?.data ?? []).map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
@@ -336,7 +337,7 @@ export function ConvertToPurchaseModal({ warehouseId, requisitions, onClose }: {
         </div>
         <p className="flex items-start gap-1.5 text-xs text-slate-500">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          This purchase order bills every line below to one supplier. If different products here should go to different suppliers, close this and convert those
+          This purchase order bills every line below to one vendor. If different products here should go to different vendors, close this and convert those
           requisitions into separate purchase orders instead.
         </p>
 
@@ -371,6 +372,7 @@ export function ConvertToPurchaseModal({ warehouseId, requisitions, onClose }: {
                 </div>
 
                 {line.breakdown.length > 1 ? (
+                  <div className="overflow-x-auto">
                   <table className="mb-2 w-full text-left text-xs text-slate-600">
                     <thead>
                       <tr className="text-slate-400">
@@ -393,6 +395,7 @@ export function ConvertToPurchaseModal({ warehouseId, requisitions, onClose }: {
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 ) : (
                   <p className="mb-2 text-xs text-slate-500">
                     {line.breakdown[0].requisitionNumber} · {line.breakdown[0].requestedByName}
@@ -478,7 +481,7 @@ export function ConvertToPurchaseModal({ warehouseId, requisitions, onClose }: {
                     {...register(`lines.${index}.quantity` as const)}
                   />
                   <Input className="w-32" label="Unit cost" type="number" step="0.01" {...register(`lines.${index}.unitCost` as const)} />
-                  <p className="pb-2 text-sm text-slate-500">= {(lineQty * lineCost).toLocaleString()}</p>
+                  <p className="pb-2 text-sm text-slate-500">= {money(lineQty * lineCost)}</p>
                 </div>
                 {lineQty === 0 && stockQtyOf(index) >= line.totalOutstanding && (
                   <p className="mt-1 text-xs text-emerald-700">Fully covered from stock - not added to the purchase order.</p>
@@ -502,7 +505,7 @@ export function ConvertToPurchaseModal({ warehouseId, requisitions, onClose }: {
         <div className="rounded-lg bg-slate-50 p-3 text-sm">
           <div className="flex justify-between font-semibold text-slate-900">
             <span>Total</span>
-            <span>{total.toLocaleString()}</span>
+            <span>{money(total)}</span>
           </div>
         </div>
       </form>

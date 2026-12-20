@@ -3,11 +3,6 @@ import { asyncHandler } from '../utils/asyncHandler';
 import { sendSuccess } from '../utils/apiResponse';
 import * as authService from '../services/auth.service';
 
-export const register = asyncHandler(async (req: Request, res: Response) => {
-  const result = await authService.register(req.body);
-  sendSuccess(res, sanitize(result), 'Registration successful', 201);
-});
-
 export const login = asyncHandler(async (req: Request, res: Response) => {
   const result = await authService.login(req.body.email, req.body.password, {
     ipAddress: req.ip,
@@ -38,7 +33,7 @@ export const changePassword = asyncHandler(async (req: Request, res: Response) =
 
 export const forgotPassword = asyncHandler(async (req: Request, res: Response) => {
   const token = await authService.requestPasswordReset(req.body.email);
-  sendSuccess(res, { resetToken: process.env.NODE_ENV === 'production' ? undefined : token }, 'If that account exists, a reset link has been generated');
+  sendSuccess(res, { resetToken: ['development', 'test'].includes(process.env.NODE_ENV ?? '') ? token : undefined }, 'If that account exists, a reset link has been generated');
 });
 
 export const resetPassword = asyncHandler(async (req: Request, res: Response) => {

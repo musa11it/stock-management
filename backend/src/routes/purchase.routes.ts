@@ -11,6 +11,7 @@ import {
   updatePurchaseSchema,
 } from '../validators/purchase.validator';
 import { idParam } from '../validators/common';
+import { paymentSchema } from '../validators/sale.validator';
 
 const router = Router();
 router.use(authenticate);
@@ -21,5 +22,7 @@ router.post('/', requirePermission('purchases.create'), validate(createPurchaseS
 router.patch('/:id', requirePermission('purchases.update'), validate(updatePurchaseSchema), purchaseController.update);
 router.post('/:id/receive', requirePermission('purchases.receive'), validate(receivePurchaseSchema), purchaseController.receive);
 router.post('/:id/close', requirePermission('purchases.close'), validate(closePurchaseSchema), purchaseController.close);
+
+router.post('/:id/payments', requirePermission('purchases.update'), validate(paymentSchema), purchaseController.pay);
 
 export default router;

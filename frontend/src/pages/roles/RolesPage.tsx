@@ -24,7 +24,6 @@ const roleTone: Partial<Record<BuiltInRoleName, 'purple' | 'blue' | 'green' | 's
   SUPER_ADMIN: 'purple',
   MANAGER: 'blue',
   STAFF: 'green',
-  RETAIL_USER: 'slate',
 };
 
 export default function RolesPage() {

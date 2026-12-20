@@ -4,8 +4,7 @@ import { useForm, useFieldArray } from 'react-hook-form';
 import { formResolver } from '@/lib/zodForm';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Link } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Package, Search, Tag } from 'lucide-react';
+import { Plus, Pencil, Trash2, Package, Search } from 'lucide-react';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Can } from '@/components/common/Can';
 import { Card } from '@/components/ui/Card';
@@ -22,26 +21,19 @@ import { ErrorState } from '@/components/ui/ErrorState';
 import { Badge } from '@/components/ui/Badge';
 import { Pagination } from '@/components/ui/Pagination';
 import { productService, categoryService, unitService } from '@/services/catalog.service';
-import { listProductForSale } from '@/services/recipe.service';
 import { getErrorMessage } from '@/lib/apiClient';
+import { money, qty as formatQty } from '@/lib/format';
 import type { Product } from '@/types';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useAuth } from '@/hooks/useAuth';
 
 const PRODUCT_TYPES = [
-  { value: 'RAW_MATERIAL', label: 'Raw Material' },
-  { value: 'FINISHED_PRODUCT', label: 'Finished Product' },
-  { value: 'DIRECT_SALE', label: 'Direct Sale' },
+  { value: 'DIRECT_SALE', label: 'Goods for resale' },
+  { value: 'RAW_MATERIAL', label: 'Production material' },
+  { value: 'FINISHED_PRODUCT', label: 'Produced item' },
   { value: 'PACKAGING', label: 'Packaging' },
 ] as const;
 
-const PRODUCT_TYPE_LABEL: Record<string, string> = Object.fromEntries(PRODUCT_TYPES.map((t) => [t.value, t.label]));
-const PRODUCT_TYPE_TONE: Record<string, 'slate' | 'green' | 'blue' | 'purple'> = {
-  RAW_MATERIAL: 'blue',
-  FINISHED_PRODUCT: 'green',
-  DIRECT_SALE: 'purple',
-  PACKAGING: 'slate',
-};
 
 const schema = z
   .object({
@@ -74,6 +66,7 @@ const schema = z
         z.object({
           unitId: z.string().uuid('Select a unit'),
           conversionFactor: z.coerce.number().positive('Must be greater than 0'),
+          sellingPrice: z.coerce.number().min(0, 'Cannot be negative').optional(),
         }),
       )
       .optional(),
@@ -95,6 +88,8 @@ const schema = z
     path: ['purchaseUnits'],
   });
 type FormValues = z.infer<typeof schema>;
+
+const unitPayload = (units: FormValues['purchaseUnits']) => units?.map((u) => ({ ...u, sellingPrice: u.sellingPrice || null }));
 
 function totalQty(p: Product): number {
   return (p.inventories ?? []).reduce((sum, inv) => sum + Number(inv.quantity), 0);
@@ -124,6 +119,7 @@ export default function ProductsPage() {
     mutationFn: (values: FormValues) =>
       productService.create({
         ...values,
+        purchaseUnits: unitPayload(values.purchaseUnits),
         type: values.type || undefined,
         minimumStock: values.minimumStock ?? 0,
         costPrice: values.costPrice ?? 0,
@@ -141,6 +137,7 @@ export default function ProductsPage() {
     mutationFn: ({ id, values }: { id: string; values: FormValues }) =>
       productService.update(id, {
         ...values,
+        purchaseUnits: unitPayload(values.purchaseUnits),
         type: values.type || null,
         minimumStock: values.minimumStock ?? 0,
         costPrice: values.costPrice ?? 0,
@@ -151,16 +148,6 @@ export default function ProductsPage() {
       toast.success('Product updated successfully');
       queryClient.invalidateQueries({ queryKey: ['products'] });
       setModalState(null);
-    },
-    onError: (err) => toast.error(getErrorMessage(err)),
-  });
-
-  const listForSaleMutation = useMutation({
-    mutationFn: (productId: string) => listProductForSale(productId),
-    onSuccess: () => {
-      toast.success('Listed for sale - it now appears on the Menu, ready to sell');
-      queryClient.invalidateQueries({ queryKey: ['products'] });
-      queryClient.invalidateQueries({ queryKey: ['menu'] });
     },
     onError: (err) => toast.error(getErrorMessage(err)),
   });
@@ -183,15 +170,6 @@ export default function ProductsPage() {
       header: 'Product',
       accessor: (p) => <p className="font-medium text-slate-900">{p.name}</p>,
     },
-    {
-      header: 'Type',
-      accessor: (p) =>
-        p.type ? (
-          <Badge tone={PRODUCT_TYPE_TONE[p.type]}>{PRODUCT_TYPE_LABEL[p.type]}</Badge>
-        ) : (
-          <span className="text-xs text-slate-400">Not classified</span>
-        ),
-    },
     { header: 'Category', accessor: (p) => p.category?.name },
     { header: 'Unit', accessor: (p) => p.unit?.abbreviation },
     {
@@ -201,42 +179,13 @@ export default function ProductsPage() {
         const isLow = qty <= Number(p.minimumStock);
         return (
           <Badge tone={isLow ? 'red' : 'green'}>
-            {qty} {p.unit?.abbreviation}
+            {formatQty(qty, p.unit?.abbreviation)}
           </Badge>
         );
       },
     },
-    ...(canSeeCost ? [{ header: 'Cost', accessor: (p: Product) => Number(p.costPrice).toLocaleString() }] : []),
-    { header: 'Price', accessor: (p) => (p.sellingPrice ? Number(p.sellingPrice).toLocaleString() : '—') },
-    {
-      header: 'Sale',
-      accessor: (p) => {
-        if (p.directSaleMenuItem) {
-          return (
-            <Link to="/menu" className="flex items-center gap-1 text-xs font-medium text-emerald-600 hover:underline">
-              <Tag className="h-3.5 w-3.5" /> Listed
-            </Link>
-          );
-        }
-        if (!p.sellingPrice) return <span className="text-xs text-slate-400">Set a price first</span>;
-        return (
-          <Can permission="menu.create">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              isLoading={listForSaleMutation.isPending && listForSaleMutation.variables === p.id}
-              onClick={(e) => {
-                e.stopPropagation();
-                listForSaleMutation.mutate(p.id);
-              }}
-            >
-              <Tag className="h-3.5 w-3.5" /> List for Sale
-            </Button>
-          </Can>
-        );
-      },
-    },
+    ...(canSeeCost ? [{ header: 'Cost', accessor: (p: Product) => money(p.costPrice) }] : []),
+    { header: 'Price', accessor: (p) => (p.sellingPrice ? money(p.sellingPrice) : '—') },
     { header: 'Status', accessor: (p) => <Badge tone={p.isActive ? 'green' : 'slate'}>{p.isActive ? 'Active' : 'Inactive'}</Badge> },
     {
       header: '',
@@ -274,7 +223,7 @@ export default function ProductsPage() {
     <div>
       <PageHeader
         title="Products"
-        description="Every ingredient and item tracked in inventory."
+        description="Everything you buy, sell or keep in stock."
         action={
           <Can permission="products.create">
             <Button onClick={() => setModalState({ mode: 'create' })}>
@@ -381,7 +330,12 @@ function ProductFormModal({
       sellingPrice: product?.sellingPrice ? Number(product.sellingPrice) : undefined,
       isPerishable: product?.isPerishable ?? false,
       shelfLifeDays: product?.shelfLifeDays ?? undefined,
-      purchaseUnits: product?.purchaseUnits?.map((pu) => ({ unitId: pu.unitId, conversionFactor: Number(pu.conversionFactor) })) ?? [],
+      purchaseUnits:
+        product?.purchaseUnits?.map((pu) => ({
+          unitId: pu.unitId,
+          conversionFactor: Number(pu.conversionFactor),
+          sellingPrice: pu.sellingPrice ? Number(pu.sellingPrice) : undefined,
+        })) ?? [],
     },
   });
   const { fields: purchaseUnitFields, append: appendPurchaseUnit, remove: removePurchaseUnit } = useFieldArray({ control, name: 'purchaseUnits' });
@@ -445,8 +399,8 @@ function ProductFormModal({
       <form id="product-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4">
         <Input label="Name" error={errors.name?.message} {...register('name')} />
         <Select
-          label="Product type"
-          hint="Determines where this product shows up - e.g. only Finished Product items can be produced, only Raw Material items can be used as ingredients."
+          label="Product type (optional)"
+          hint="Leave unclassified unless you want to limit how Production can use it."
           error={errors.type?.message}
           {...register('type')}
         >
@@ -457,7 +411,7 @@ function ProductFormModal({
             </option>
           ))}
         </Select>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <Select
               label="Category"
@@ -504,7 +458,7 @@ function ProductFormModal({
           </div>
           <div>
             <Select
-              label="Unit"
+              label="Base unit (stock is counted in this)"
               error={errors.unitId?.message}
               {...register('unitId')}
               onChange={(e) => {
@@ -550,7 +504,7 @@ function ProductFormModal({
           </div>
         </div>
         <Textarea label="Description" rows={2} error={errors.description?.message} {...register('description')} />
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid gap-3 sm:grid-cols-3">
           <Input
             label="Minimum stock (optional)"
             type="number"
@@ -581,7 +535,7 @@ function ProductFormModal({
           label="Selling price (optional)"
           type="number"
           step="0.01"
-          hint="Only for items sold directly, e.g. bottled drinks. Leave blank otherwise."
+          hint="Price of one base unit."
           error={errors.sellingPrice?.message}
           {...register('sellingPrice')}
         />
@@ -609,10 +563,10 @@ function ProductFormModal({
         <div>
           <div className="mb-2 flex items-center justify-between">
             <div>
-              <p className="text-sm font-medium text-slate-700">Purchase units (optional)</p>
+              <p className="text-sm font-medium text-slate-700">Other units (optional)</p>
               <p className="text-xs text-slate-500">
-                Units a supplier sells this in, e.g. "Tray" = 30 {baseUnit?.abbreviation ?? 'base unit'}. Purchases can then be entered as
-                "2 Tray" and stock still increases correctly in {baseUnit?.abbreviation ?? 'the base unit'}.
+                Box, roll, bundle… that you buy or sell this in. Say how many {baseUnit?.abbreviation ?? 'base units'} one holds; stock is
+                always counted in {baseUnit?.abbreviation ?? 'the base unit'}.
               </p>
             </div>
             <Button
@@ -628,8 +582,8 @@ function ProductFormModal({
           {purchaseUnitFields.length > 0 && (
             <div className="space-y-2">
               {purchaseUnitFields.map((field, index) => (
-                <div key={field.id} className="flex items-end gap-2 rounded-lg border border-slate-200 p-2">
-                  <Select className="flex-[2]" label={index === 0 ? 'Purchase unit' : undefined} {...register(`purchaseUnits.${index}.unitId` as const)}>
+                <div key={field.id} className="grid grid-cols-[1fr_1fr_auto] items-end gap-2 rounded-lg border border-slate-200 p-2 sm:grid-cols-[1.3fr_1fr_1fr_auto]">
+                  <Select label={index === 0 ? 'Unit' : undefined} {...register(`purchaseUnits.${index}.unitId` as const)}>
                     <option value="">Select unit</option>
                     {units
                       .filter((u) => u.id !== baseUnitId)
@@ -639,15 +593,23 @@ function ProductFormModal({
                         </option>
                       ))}
                   </Select>
-                  <span className="pb-2 text-sm text-slate-400">=</span>
                   <Input
-                    className="flex-1"
-                    label={index === 0 ? `${baseUnit?.abbreviation ?? 'Base unit'} per unit` : undefined}
+                    label={index === 0 ? `Holds (${baseUnit?.abbreviation ?? 'base'})` : undefined}
                     type="number"
                     step="0.0001"
                     min={0}
                     {...register(`purchaseUnits.${index}.conversionFactor` as const)}
                   />
+                  <div className="order-last col-span-3 sm:order-none sm:col-span-1">
+                    <Input
+                      label={index === 0 ? 'Selling price' : undefined}
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      placeholder="Auto"
+                      {...register(`purchaseUnits.${index}.sellingPrice` as const)}
+                    />
+                  </div>
                   <Button type="button" variant="ghost" size="sm" onClick={() => removePurchaseUnit(index)}>
                     <Trash2 className="h-4 w-4 text-red-500" />
                   </Button>

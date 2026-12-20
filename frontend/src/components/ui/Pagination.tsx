@@ -15,7 +15,7 @@ export function Pagination({ meta, onPageChange }: PaginationProps) {
   const end = Math.min(page * limit, total);
 
   return (
-    <div className="flex items-center justify-between border-t border-slate-100 px-5 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-4 py-3 sm:px-5">
       <p className="text-sm text-slate-500">
         Showing <span className="font-medium text-slate-700">{start}</span>-<span className="font-medium text-slate-700">{end}</span> of{' '}
         <span className="font-medium text-slate-700">{total}</span>

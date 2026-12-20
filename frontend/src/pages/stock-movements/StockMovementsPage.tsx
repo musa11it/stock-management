@@ -13,6 +13,7 @@ import { Pagination } from '@/components/ui/Pagination';
 import * as stockService from '@/services/stock.service';
 import { warehouseService } from '@/services/catalog.service';
 import { getErrorMessage } from '@/lib/apiClient';
+import { qty, dateTime, label } from '@/lib/format';
 import type { StockMovement, StockMovementType } from '@/types';
 
 const typeTone: Record<StockMovementType, 'green' | 'red' | 'amber' | 'blue' | 'purple'> = {
@@ -23,6 +24,9 @@ const typeTone: Record<StockMovementType, 'green' | 'red' | 'amber' | 'blue' | '
   ADJUSTMENT: 'purple',
   TRANSFER_OUT: 'amber',
   TRANSFER_IN: 'green',
+  PRODUCTION_CONSUME: 'amber',
+  PRODUCTION_YIELD: 'green',
+  RETURN_TO_SUPPLIER: 'red',
 };
 
 export default function StockMovementsPage() {
@@ -38,16 +42,16 @@ export default function StockMovementsPage() {
   const { data: warehouses } = useQuery({ queryKey: ['warehouses', 'all'], queryFn: () => warehouseService.list({ limit: 100 }) });
 
   const columns: Column<StockMovement>[] = [
-    { header: 'Date', accessor: (m) => new Date(m.createdAt).toLocaleString() },
     { header: 'Product', accessor: (m) => <span className="font-medium text-slate-900">{m.product.name}</span> },
+    { header: 'Date', accessor: (m) => dateTime(m.createdAt) },
     { header: 'Warehouse', accessor: (m) => m.warehouse.name },
-    { header: 'Type', accessor: (m) => <Badge tone={typeTone[m.type]}>{m.type.replace('_', ' ')}</Badge> },
+    { header: 'Type', accessor: (m) => <Badge tone={typeTone[m.type]}>{label(m.type)}</Badge> },
     {
       header: 'Quantity',
       accessor: (m) => (
         <span className={Number(m.quantity) >= 0 ? 'text-emerald-600' : 'text-red-600'}>
           {Number(m.quantity) >= 0 ? '+' : ''}
-          {Number(m.quantity).toLocaleString()} {m.product.unit.abbreviation}
+          {qty(m.quantity, m.product.unit.abbreviation)}
         </span>
       ),
     },
@@ -58,12 +62,12 @@ export default function StockMovementsPage() {
 
   return (
     <div>
-      <PageHeader title="Stock Movements" description="Complete, immutable ledger of every inventory change." />
+      <PageHeader title="Stock Movements" description="Every change to stock: what, when, where and who." />
 
       <Card>
-        <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-4">
+        <div className="grid grid-cols-2 gap-3 border-b border-slate-100 p-3 sm:max-w-lg sm:p-4">
           <Select
-            className="max-w-[200px]"
+            
             value={type}
             onChange={(e) => {
               setType(e.target.value);
@@ -73,12 +77,12 @@ export default function StockMovementsPage() {
             <option value="">All types</option>
             {Object.keys(typeTone).map((t) => (
               <option key={t} value={t}>
-                {t.replace('_', ' ')}
+                {label(t as StockMovementType)}
               </option>
             ))}
           </Select>
           <Select
-            className="max-w-[220px]"
+            
             value={warehouseId}
             onChange={(e) => {
               setWarehouseId(e.target.value);

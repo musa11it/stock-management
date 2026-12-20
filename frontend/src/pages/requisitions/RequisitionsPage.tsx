@@ -27,6 +27,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useProductAssignments, filterProductsForWarehouse } from '@/hooks/useProductAssignments';
 import type { Product, Requisition, RequisitionStatus } from '@/types';
 import { ConvertToPurchaseModal } from './ConvertToPurchaseModal';
+import { date } from '@/lib/format';
 
 const statusTone: Record<RequisitionStatus, 'slate' | 'amber' | 'green' | 'blue' | 'red' | 'purple'> = {
   DRAFT: 'slate',
@@ -118,7 +119,7 @@ export default function RequisitionsPage() {
     { header: 'Requested by', accessor: (r) => `${r.requestedBy.firstName} ${r.requestedBy.lastName}` },
     { header: 'Warehouse', accessor: (r) => r.warehouse.name },
     { header: 'Items', accessor: (r) => r.items.length },
-    { header: 'Date', accessor: (r) => new Date(r.createdAt).toLocaleDateString() },
+    { header: 'Date', accessor: (r) => date(r.createdAt) },
     { header: 'Status', accessor: (r) => <Badge tone={statusTone[r.status]}>{r.status.replace(/_/g, ' ')}</Badge> },
   ];
 
@@ -203,7 +204,7 @@ export default function RequisitionsPage() {
         ) : isError ? (
           <ErrorState message={getErrorMessage(error)} onRetry={refetch} />
         ) : !data || data.data.length === 0 ? (
-          <EmptyState icon={ClipboardList} title="No requisitions yet" description="Submit a requisition to request products for the kitchen." />
+          <EmptyState icon={ClipboardList} title="No requisitions yet" description="Submit a requisition to request products you need." />
         ) : (
           <>
             <DataTable columns={columns} data={data.data} rowKey={(r) => r.id} onRowClick={(r) => navigate(`/requisitions/${r.id}`)} />

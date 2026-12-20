@@ -109,7 +109,7 @@ export async function reviewWastage(id: string, approve: boolean, actorId: strin
     }
 
     await writeAuditLog(
-      { userId: actorId, action: 'WASTAGE_APPROVED', entity: 'Wastage', entityId: id, newValue: { status } },
+      { userId: actorId, action: approve ? 'WASTAGE_APPROVED' : 'WASTAGE_REJECTED', entity: 'Wastage', entityId: id, newValue: { status } },
       tx,
     );
 

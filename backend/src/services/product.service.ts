@@ -7,9 +7,6 @@ import { writeAuditLog } from './auditLog.service';
 const productInclude = {
   category: true,
   unit: true,
-  // Lightweight - just enough for the Products/Production pages to show "Listed for sale" vs a
-  // "List for Sale" action, without a second round-trip.
-  directSaleMenuItem: { select: { id: true, name: true, isActive: true } },
   // Small (a handful of rows per product at most) and needed wherever a product can be picked
   // for a purchase, so it's included everywhere rather than adding a second round-trip.
   purchaseUnits: { include: { unit: true }, orderBy: { createdAt: 'asc' } },
@@ -19,6 +16,8 @@ export interface PurchaseUnitInput {
   unitId: string;
   /** How many of the product's base unit one of `unitId` equals, e.g. 30 for "1 Tray = 30 Piece". */
   conversionFactor: number;
+  /** Price when sold in this unit; omit to derive it from the base selling price. */
+  sellingPrice?: number | null;
 }
 
 /**
@@ -38,7 +37,7 @@ async function replacePurchaseUnits(tx: Prisma.TransactionClient, productId: str
   await tx.productPurchaseUnit.deleteMany({ where: { productId } });
   if (purchaseUnits.length > 0) {
     await tx.productPurchaseUnit.createMany({
-      data: purchaseUnits.map((pu) => ({ productId, unitId: pu.unitId, conversionFactor: pu.conversionFactor })),
+      data: purchaseUnits.map((pu) => ({ productId, unitId: pu.unitId, conversionFactor: pu.conversionFactor, sellingPrice: pu.sellingPrice })),
     });
   }
 }

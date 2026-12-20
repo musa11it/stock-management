@@ -49,6 +49,9 @@ export async function deleteUnit(id: string, actorId: string) {
   if (purchaseItemCount > 0) {
     throw AppError.conflict('Cannot delete a unit that is used on one or more purchase records');
   }
+  if ((await prisma.saleItem.count({ where: { unitId: id } })) > 0) {
+    throw AppError.conflict('Cannot delete a unit that is used on one or more sales');
+  }
   await prisma.unit.delete({ where: { id } });
   await writeAuditLog({ userId: actorId, action: 'UNIT_DELETED', entity: 'Unit', entityId: id, oldValue: existing });
 }

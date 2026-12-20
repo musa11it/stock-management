@@ -110,7 +110,7 @@ export default function WarehousesPage() {
     <div>
       <PageHeader
         title="Warehouses"
-        description="Storage locations that hold inventory, such as your main kitchen store."
+        description="Storage locations that hold inventory, such as your main store, a shop or a van."
         action={
           <Can permission="warehouses.create">
             <Button onClick={() => setModalState({ mode: 'create' })}>
@@ -195,7 +195,7 @@ function WarehouseFormModal({
       }
     >
       <form id="warehouse-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-        <Input label="Name" placeholder="Main Kitchen Store" error={errors.name?.message} {...register('name')} />
+        <Input label="Name" placeholder="Main Store" error={errors.name?.message} {...register('name')} />
         <Input label="Location" placeholder="Ground Floor" error={errors.location?.message} {...register('location')} />
       </form>
     </Modal>

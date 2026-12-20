@@ -163,6 +163,12 @@ async function consumeBatchesFefo(
   return consumed;
 }
 
+async function movementCost(tx: TxClient, productId: string, averageCost: Prisma.Decimal) {
+  if (averageCost.greaterThan(0)) return averageCost;
+  const product = await tx.product.findUnique({ where: { id: productId }, select: { costPrice: true } });
+  return product?.costPrice ?? averageCost;
+}
+
 /**
  * The single choke point for every inventory-affecting operation.
  * Always runs inside a transaction supplied by the caller so that the
@@ -285,7 +291,8 @@ export async function applyStockMovement(tx: TxClient, input: ApplyStockMovement
       warehouseId,
       type,
       quantity: signedQuantity,
-      unitCost: unitCost !== undefined ? unitCost : undefined,
+      // What this stock was worth at the time, so reports never depend on today's prices.
+      unitCost: unitCost ?? (await movementCost(tx, productId, inventory.averageCost)),
       previousQuantity,
       newQuantity: newQuantityDecimal,
       referenceType,

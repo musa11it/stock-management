@@ -25,6 +25,7 @@ import { productService, supplierService, warehouseService } from '@/services/ca
 import { getErrorMessage } from '@/lib/apiClient';
 import type { Purchase, PurchaseStatus, Product } from '@/types';
 import { useProductAssignments, filterProductsForWarehouse } from '@/hooks/useProductAssignments';
+import { date, money } from '@/lib/format';
 
 const statusTone: Record<PurchaseStatus, 'slate' | 'amber' | 'green' | 'blue' | 'red' | 'purple'> = {
   DRAFT: 'slate',
@@ -90,10 +91,19 @@ export default function PurchasesPage() {
 
   const columns: Column<Purchase>[] = [
     { header: 'Purchase #', accessor: (p) => <span className="font-medium text-slate-900">{p.purchaseNumber}</span> },
-    { header: 'Supplier', accessor: (p) => p.supplier.name },
-    { header: 'Date', accessor: (p) => new Date(p.purchaseDate).toLocaleDateString() },
+    { header: 'Vendor', accessor: (p) => p.supplier.name },
+    { header: 'Date', accessor: (p) => date(p.purchaseDate) },
     { header: 'Items', accessor: (p) => p.items.length },
-    { header: 'Total', accessor: (p) => Number(p.total).toLocaleString() },
+    { header: 'Total', accessor: (p) => money(p.total) },
+    {
+      header: 'Payment',
+      accessor: (p) => {
+        if (p.status === 'CANCELLED') return '-';
+        const balance = Number(p.total) - Number(p.amountPaid);
+        if (balance > 0) return <Badge tone="amber">Owe {money(balance)}</Badge>;
+        return <Badge tone="green">Paid</Badge>;
+      },
+    },
     { header: 'Status', accessor: (p) => <Badge tone={statusTone[p.status]}>{p.status.replace('_', ' ')}</Badge> },
   ];
 
@@ -101,7 +111,7 @@ export default function PurchasesPage() {
     <div>
       <PageHeader
         title="Purchases"
-        description="Purchase orders from suppliers and their receiving status."
+        description="Purchase orders from vendors and their receiving status."
         action={
           <Can permission="purchases.create">
             <Button onClick={() => setIsCreateOpen(true)}>
@@ -224,8 +234,8 @@ function CreatePurchaseModal({
     >
       <form id="purchase-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4">
         <div className="grid grid-cols-2 gap-3">
-          <Select label="Supplier" error={errors.supplierId?.message} {...register('supplierId')}>
-            <option value="">Select supplier</option>
+          <Select label="Vendor" error={errors.supplierId?.message} {...register('supplierId')}>
+            <option value="">Select vendor</option>
             {suppliers.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
@@ -341,7 +351,7 @@ function CreatePurchaseModal({
         <div className="rounded-lg bg-slate-50 p-3 text-sm">
           <div className="flex justify-between text-slate-600">
             <span>Subtotal</span>
-            <span>{subtotal.toLocaleString()}</span>
+            <span>{money(subtotal)}</span>
           </div>
           <div className="flex justify-between text-slate-600">
             <span>Tax + Discount</span>
@@ -351,7 +361,7 @@ function CreatePurchaseModal({
           </div>
           <div className="mt-1 flex justify-between border-t border-slate-200 pt-1 font-semibold text-slate-900">
             <span>Total</span>
-            <span>{(subtotal + tax - discount).toLocaleString()}</span>
+            <span>{money(subtotal + tax - discount)}</span>
           </div>
         </div>
       </form>

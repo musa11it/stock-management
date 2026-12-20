@@ -8,6 +8,7 @@ import { paginationQuery } from './common';
 const purchaseUnitSchema = z.object({
   unitId: z.string().uuid('Select a unit'),
   conversionFactor: z.coerce.number().positive('Must be greater than 0'),
+  sellingPrice: z.coerce.number().positive().nullable().optional(),
 });
 
 function noDuplicatePurchaseUnits(v: { purchaseUnits?: { unitId: string }[] }) {

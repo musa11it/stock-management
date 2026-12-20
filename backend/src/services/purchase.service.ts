@@ -15,6 +15,7 @@ const purchaseInclude = {
   supplier: true,
   warehouse: true,
   createdBy: { select: { id: true, firstName: true, lastName: true } },
+  payments: { orderBy: { createdAt: 'asc' }, include: { createdBy: { select: { id: true, firstName: true, lastName: true } } } },
   items: {
     include: {
       product: { include: { unit: true } },
@@ -222,6 +223,21 @@ async function applyRequisitionAllocations(tx: Prisma.TransactionClient, purchas
   return touchedRequisitionIds;
 }
 
+/** Gives back the requisition quantities a purchase had claimed (it was cancelled or its lines replaced). */
+async function releaseRequisitionAllocations(tx: Prisma.TransactionClient, purchaseId: string): Promise<Set<string>> {
+  const allocations = await tx.purchaseItemAllocation.findMany({ where: { purchaseItem: { purchaseId } } });
+  const touched = new Set<string>();
+  for (const allocation of allocations) {
+    const item = await tx.requisitionItem.update({
+      where: { id: allocation.requisitionItemId },
+      data: { purchasedQty: { decrement: allocation.quantity } },
+    });
+    touched.add(item.requisitionId);
+  }
+  await tx.purchaseItemAllocation.deleteMany({ where: { purchaseItem: { purchaseId } } });
+  return touched;
+}
+
 export interface CreatePurchaseInput {
   supplierId: string;
   warehouseId: string;
@@ -357,6 +373,13 @@ export async function updatePurchase(
     throw AppError.conflict('Cannot modify a purchase that has already been received or closed', 'PURCHASE_ALREADY_RECEIVED');
   }
 
+  if (existing.status === 'CANCELLED') {
+    throw AppError.conflict('A cancelled purchase cannot be changed - create a new one', 'PURCHASE_CANCELLED');
+  }
+  if (input.status === 'CANCELLED' && Number(existing.amountPaid) > 0) {
+    throw AppError.conflict('Money has already been paid on this purchase, so it cannot be cancelled', 'PURCHASE_HAS_PAYMENTS');
+  }
+
   const data: Prisma.PurchaseUpdateInput = {
     invoiceNumber: input.invoiceNumber,
     purchaseDate: input.purchaseDate,
@@ -376,21 +399,35 @@ export async function updatePurchase(
       data.tax = input.tax ?? existing.tax;
       data.discount = input.discount ?? existing.discount;
 
+      // Lines sent without requisition links release what the old lines had claimed.
+      const touched = await releaseRequisitionAllocations(tx, id);
       await tx.purchaseItem.deleteMany({ where: { purchaseId: id } });
-      await tx.purchaseItem.createMany({
-        data: resolvedItems.map((item) => ({
-          purchaseId: id,
-          productId: item.productId,
-          quantity: item.quantity,
-          unitCost: item.unitCost,
-          total: item.quantity * item.unitCost,
-          batchNumber: item.batchNumber,
-          purchaseUnitId: item.purchaseUnitId,
-          purchaseQuantity: item.purchaseQuantity,
-          purchaseUnitCost: item.purchaseUnitCost,
-          conversionFactor: item.conversionFactor,
-        })),
-      });
+      await validateRequisitionAllocations(tx, resolvedItems);
+      for (const item of resolvedItems) {
+        const purchaseItem = await tx.purchaseItem.create({
+          data: {
+            purchaseId: id,
+            productId: item.productId,
+            quantity: item.quantity,
+            unitCost: item.unitCost,
+            total: item.quantity * item.unitCost,
+            batchNumber: item.batchNumber,
+            purchaseUnitId: item.purchaseUnitId,
+            purchaseQuantity: item.purchaseQuantity,
+            purchaseUnitCost: item.purchaseUnitCost,
+            conversionFactor: item.conversionFactor,
+            requisitionItemId: item.requisitionAllocations.length === 1 ? item.requisitionAllocations[0].requisitionItemId : null,
+          },
+        });
+        (await applyRequisitionAllocations(tx, purchaseItem.id, item.requisitionAllocations)).forEach((r) => touched.add(r));
+      }
+      for (const requisitionId of touched) await recomputeRequisitionStatus(tx, requisitionId);
+    }
+    if (input.status === 'CANCELLED') {
+      for (const requisitionId of await releaseRequisitionAllocations(tx, id)) {
+        await recomputeRequisitionStatus(tx, requisitionId);
+      }
+      await tx.purchaseItem.updateMany({ where: { purchaseId: id }, data: { requisitionItemId: null } });
     }
     return tx.purchase.update({ where: { id }, data, include: purchaseInclude });
   });

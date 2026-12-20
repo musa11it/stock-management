@@ -4,7 +4,7 @@ import { useForm, useFieldArray } from 'react-hook-form';
 import { formResolver } from '@/lib/zodForm';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Plus, Pencil, Trash2, ChefHat } from 'lucide-react';
+import { Plus, Pencil, Trash2, Layers } from 'lucide-react';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Can } from '@/components/common/Can';
 import { Card } from '@/components/ui/Card';
@@ -18,7 +18,7 @@ import { DataTable, type Column } from '@/components/ui/DataTable';
 import { TableSkeleton } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
-import { recipeService, menuItemService } from '@/services/recipe.service';
+import { recipeService } from '@/services/recipe.service';
 import { productService } from '@/services/catalog.service';
 import { getErrorMessage } from '@/lib/apiClient';
 import type { Recipe } from '@/types';
@@ -27,9 +27,8 @@ const ingredientSchema = z.object({ productId: z.string().uuid('Select a product
 const schema = z.object({
   name: z.string().min(1, 'Name is required'),
   description: z.string().optional(),
-  menuItemId: z.string().optional(),
   finishedProductId: z.string().optional(),
-  ingredients: z.array(ingredientSchema).min(1, 'Add at least one ingredient'),
+  ingredients: z.array(ingredientSchema).min(1, 'Add at least one material'),
 });
 type FormValues = z.infer<typeof schema>;
 
@@ -40,19 +39,20 @@ export default function RecipesPage() {
 
   const { data, isLoading, isError, error, refetch } = useQuery({ queryKey: ['recipes'], queryFn: () => recipeService.list({ limit: 100 }) });
   const { data: products } = useQuery({ queryKey: ['products', 'all'], queryFn: () => productService.list({ limit: 200 }) });
-  const { data: menuItems } = useQuery({ queryKey: ['menu', 'all'], queryFn: () => menuItemService.list({ limit: 200 }) });
   const { data: finishedProducts } = useQuery({
-    queryKey: ['products', 'all', 'FINISHED_PRODUCT'],
-    queryFn: () => productService.list({ limit: 200, type: 'FINISHED_PRODUCT' }),
+    queryKey: ['products', 'all', 'producible'],
+    queryFn: async () => {
+      const all = await productService.list({ limit: 500 });
+      return { data: all.data.filter((p) => !p.type || p.type === 'FINISHED_PRODUCT') };
+    },
   });
 
   const createMutation = useMutation({
     mutationFn: (values: FormValues) =>
-      recipeService.create({ ...values, menuItemId: values.menuItemId || undefined, finishedProductId: values.finishedProductId || undefined }),
+      recipeService.create({ ...values, finishedProductId: values.finishedProductId || undefined }),
     onSuccess: () => {
-      toast.success('Recipe created successfully');
+      toast.success('Assembly list created');
       queryClient.invalidateQueries({ queryKey: ['recipes'] });
-      queryClient.invalidateQueries({ queryKey: ['menu'] });
       setModalState(null);
     },
     onError: (err) => toast.error(getErrorMessage(err)),
@@ -60,11 +60,10 @@ export default function RecipesPage() {
 
   const updateMutation = useMutation({
     mutationFn: ({ id, values }: { id: string; values: FormValues }) =>
-      recipeService.update(id, { ...values, menuItemId: values.menuItemId || null, finishedProductId: values.finishedProductId || null }),
+      recipeService.update(id, { ...values, finishedProductId: values.finishedProductId || null }),
     onSuccess: () => {
-      toast.success('Recipe updated successfully');
+      toast.success('Assembly list updated');
       queryClient.invalidateQueries({ queryKey: ['recipes'] });
-      queryClient.invalidateQueries({ queryKey: ['menu'] });
       setModalState(null);
     },
     onError: (err) => toast.error(getErrorMessage(err)),
@@ -73,7 +72,7 @@ export default function RecipesPage() {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => recipeService.remove(id),
     onSuccess: () => {
-      toast.success('Recipe deleted successfully');
+      toast.success('Assembly list deleted');
       queryClient.invalidateQueries({ queryKey: ['recipes'] });
       setDeleteTarget(null);
     },
@@ -84,13 +83,13 @@ export default function RecipesPage() {
   });
 
   const columns: Column<Recipe>[] = [
-    { header: 'Recipe', accessor: (r) => <span className="font-medium text-slate-900">{r.name}</span> },
+    { header: 'Name', accessor: (r) => <span className="font-medium text-slate-900">{r.name}</span> },
     {
-      header: 'Linked to',
+      header: 'Makes',
       accessor: (r) => r.finishedProduct?.name ?? <span className="text-xs text-slate-400">Unlinked</span>,
     },
     {
-      header: 'Ingredients',
+      header: 'Materials',
       accessor: (r) => (
         <div className="flex flex-wrap gap-1">
           {r.ingredients.map((i) => (
@@ -137,12 +136,12 @@ export default function RecipesPage() {
   return (
     <div>
       <PageHeader
-        title="Recipes"
-        description="Define ingredient quantities so sales automatically deduct stock."
+        title="Assembly Lists"
+        description="The materials needed to make one item, so Production can fill them in for you."
         action={
           <Can permission="recipes.create">
             <Button onClick={() => setModalState({ mode: 'create' })}>
-              <Plus className="h-4 w-4" /> New Recipe
+              <Plus className="h-4 w-4" /> New list
             </Button>
           </Can>
         }
@@ -154,7 +153,7 @@ export default function RecipesPage() {
         ) : isError ? (
           <ErrorState message={getErrorMessage(error)} onRetry={refetch} />
         ) : !data || data.data.length === 0 ? (
-          <EmptyState icon={ChefHat} title="No recipes yet" description="Create a recipe to link ingredients to a menu item." />
+          <EmptyState icon={Layers} title="No assembly lists yet" description="Create one for each item you assemble or produce." />
         ) : (
           <DataTable columns={columns} data={data.data} rowKey={(r) => r.id} />
         )}
@@ -164,7 +163,6 @@ export default function RecipesPage() {
         <RecipeFormModal
           recipe={modalState.recipe}
           products={products?.data ?? []}
-          menuItems={menuItems?.data ?? []}
           finishedProducts={finishedProducts?.data ?? []}
           isSubmitting={createMutation.isPending || updateMutation.isPending}
           onClose={() => setModalState(null)}
@@ -178,7 +176,7 @@ export default function RecipesPage() {
 
       <ConfirmDialog
         isOpen={!!deleteTarget}
-        title="Delete recipe"
+        title="Delete assembly list"
         message={`Are you sure you want to delete "${deleteTarget?.name}"?`}
         confirmLabel="Delete"
         isLoading={deleteMutation.isPending}
@@ -192,7 +190,6 @@ export default function RecipesPage() {
 function RecipeFormModal({
   recipe,
   products,
-  menuItems,
   finishedProducts,
   isSubmitting,
   onClose,
@@ -200,7 +197,6 @@ function RecipeFormModal({
 }: {
   recipe?: Recipe;
   products: { id: string; name: string }[];
-  menuItems: { id: string; name: string }[];
   finishedProducts: { id: string; name: string }[];
   isSubmitting: boolean;
   onClose: () => void;
@@ -216,7 +212,6 @@ function RecipeFormModal({
     defaultValues: {
       name: recipe?.name ?? '',
       description: recipe?.description ?? '',
-      menuItemId: recipe?.menuItemId ?? '',
       finishedProductId: recipe?.finishedProductId ?? '',
       ingredients: recipe?.ingredients.map((i) => ({ productId: i.productId, quantity: Number(i.quantity) })) ?? [{ productId: '', quantity: 1 }],
     },
@@ -227,7 +222,7 @@ function RecipeFormModal({
     <Modal
       isOpen
       onClose={onClose}
-      title={recipe ? 'Edit recipe' : 'New recipe'}
+      title={recipe ? 'Edit assembly list' : 'New assembly list'}
       size="lg"
       footer={
         <>
@@ -235,25 +230,17 @@ function RecipeFormModal({
             Cancel
           </Button>
           <Button form="recipe-form" type="submit" isLoading={isSubmitting}>
-            {recipe ? 'Save changes' : 'Create recipe'}
+            {recipe ? 'Save changes' : 'Create list'}
           </Button>
         </>
       }
     >
       <form id="recipe-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-        <Input label="Recipe name" error={errors.name?.message} {...register('name')} />
-        <div className="grid grid-cols-2 gap-3">
-          <Select label="Linked menu item (optional)" {...register('menuItemId')}>
-            <option value="">None</option>
-            {menuItems.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-          </Select>
+        <Input label="Name" error={errors.name?.message} {...register('name')} />
+        <div>
           <Select
-            label="Linked finished product (optional)"
-            hint="Lets Production load this recipe automatically when producing this item."
+            label="Product it makes (optional)"
+            hint="Production offers this list when you make that product."
             {...register('finishedProductId')}
           >
             <option value="">None</option>
@@ -268,9 +255,9 @@ function RecipeFormModal({
 
         <div>
           <div className="mb-2 flex items-center justify-between">
-            <p className="text-sm font-medium text-slate-700">Ingredients</p>
+            <p className="text-sm font-medium text-slate-700">Materials</p>
             <Button type="button" size="sm" variant="outline" onClick={() => append({ productId: '', quantity: 1 })}>
-              <Plus className="h-3.5 w-3.5" /> Add ingredient
+              <Plus className="h-3.5 w-3.5" /> Add material
             </Button>
           </div>
           {errors.ingredients?.message && <p className="mb-2 text-xs text-red-600">{errors.ingredients.message}</p>}

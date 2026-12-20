@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { prisma, createTestUser, createTestCategory, createTestUnit, createTestWarehouse, createTestProduct, uniqueSuffix, getTestSalesWarehouseId } from './helpers';
 import { adjustStock } from '../services/stock.service';
 import { createProduction, completeProduction, cancelProduction, getProductionById } from '../services/production.service';
-import { getNetProfit } from '../services/reports.service';
+import { getOverview } from '../services/analytics.service';
 
 describe('production: raw materials -> finished product', () => {
   let managerId: string;
@@ -55,13 +55,8 @@ describe('production: raw materials -> finished product', () => {
       return;
     }
     const productIds = [flourId, oilId, sugarId, mandaziId];
-    // Scoped to this test's own menu items/products, not the whole (shared) Finished Goods
-    // Store warehouse - other test files sell from that same warehouse and must not be touched.
-    await prisma.sale.deleteMany({ where: { items: { some: { menuItem: { name: { contains: 'Test' } } } } } });
-    await prisma.saleItem.deleteMany({ where: { menuItem: { name: { contains: 'Test' } } } });
-    await prisma.recipeIngredient.deleteMany({ where: { productId: { in: productIds } } });
-    await prisma.recipe.deleteMany({ where: { name: { contains: 'Test' } } });
-    await prisma.menuItem.deleteMany({ where: { name: { contains: 'Test' } } });
+    // Scoped to this test's own products, not the whole (shared) default warehouse.
+    await prisma.sale.deleteMany({ where: { items: { some: { productId: { in: productIds } } } } });
     await prisma.productionMaterial.deleteMany({ where: { productId: { in: productIds } } });
     await prisma.production.deleteMany({ where: { finishedProductId: mandaziId } });
     await prisma.stockMovement.deleteMany({ where: { productId: { in: productIds } } });
@@ -148,7 +143,7 @@ describe('production: raw materials -> finished product', () => {
     // so the yield stays traceable without the user typing anything.
     expect(batch!.batchNumber).toBe(production.productionNumber);
 
-    // Product.costPrice (what Sale COGS and reports.service.ts actually read - see
+    // Product.costPrice (what Sale COGS and analytics.service.ts actually read - see
     // production.service.ts) settles to the real cost this batch was just produced at, not
     // whatever placeholder it had before - a produced item is never "purchased" so nothing else
     // would ever have set it correctly.
@@ -161,13 +156,8 @@ describe('production: raw materials -> finished product', () => {
   });
 
   it('lets a produced batch be partially sold and keeps the remainder in inventory', async () => {
-    const menuItem = await prisma.menuItem.create({ data: { name: `Test Mandazi ${uniqueSuffix()}`, price: 300 } });
-    await prisma.recipe.create({
-      data: { name: `Test Mandazi Recipe ${uniqueSuffix()}`, menuItemId: menuItem.id, ingredients: { create: [{ productId: mandaziId, quantity: 1 }] } },
-    });
-
     const { createSale } = await import('../services/sale.service');
-    await createSale({ items: [{ menuItemId: menuItem.id, quantity: 50 }] }, managerId);
+    await createSale({ items: [{ productId: mandaziId, quantity: 50, unitPrice: 300 }] }, managerId);
 
     const mandaziInv = await prisma.inventory.findUnique({ where: { productId_warehouseId: { productId: mandaziId, warehouseId: bakeryId } } });
     // 100 produced, 50 sold - the other 50 must NOT be auto-consumed or removed.
@@ -227,20 +217,19 @@ describe('production: raw materials -> finished product', () => {
   });
 
   it('does not double-count production consumption/yield in Net Profit (they are distinct from CONSUMPTION/ADJUSTMENT)', async () => {
-    const before = await getNetProfit({});
+    const before = (await getOverview('ALL')).money;
     const production = await createProduction(
       { finishedProductId: mandaziId, plannedQuantity: 3, sourceWarehouseId: kitchenId, destinationWarehouseId: bakeryId, materials: [{ productId: flourId, quantity: 1 }] },
       managerId,
     );
     await completeProduction(production.id, {}, managerId);
-    const after = await getNetProfit({});
+    const after = (await getOverview('ALL')).money;
 
     // Production movements use distinct StockMovementType values, so they must never appear in
     // the existing consumption/adjustment figures - only a later sale of the finished good
     // (via COGS, already covered above) touches profit.
-    expect(after.consumptionCost).toBeCloseTo(before.consumptionCost, 5);
-    expect(after.adjustmentLossCost).toBeCloseTo(before.adjustmentLossCost, 5);
-    expect(after.adjustmentGainValue).toBeCloseTo(before.adjustmentGainValue, 5);
+    expect(after.used).toBeCloseTo(before.used, 5);
+    expect(after.adjustments).toBeCloseTo(before.adjustments, 5);
 
     const production2 = await getProductionById(production.id);
     expect(production2.status).toBe('COMPLETED');

@@ -13,11 +13,6 @@ export async function login(email: string, password: string) {
   return data.data;
 }
 
-export async function register(input: { firstName: string; lastName: string; email: string; phone?: string; password: string }) {
-  const { data } = await apiClient.post<ApiResponse<LoginResponse>>('/auth/register', input);
-  return data.data;
-}
-
 export async function fetchMe() {
   const { data } = await apiClient.get<ApiResponse<AuthUser>>('/auth/me');
   return data.data;

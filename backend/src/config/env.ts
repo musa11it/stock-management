@@ -36,16 +36,9 @@ export const env = {
     refreshSecret: required('JWT_REFRESH_SECRET'),
     refreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN ?? '7d',
   },
-  seed: {
-    superAdminEmail: process.env.SEED_SUPER_ADMIN_EMAIL ?? 'admin@restaurant.com',
-    superAdminPassword: process.env.SEED_SUPER_ADMIN_PASSWORD ?? 'Admin@12345',
-    managerEmail: process.env.SEED_MANAGER_EMAIL ?? 'manager@restaurant.com',
-    managerPassword: process.env.SEED_MANAGER_PASSWORD ?? 'Manager@12345',
-    staffEmail: process.env.SEED_STAFF_EMAIL ?? 'staff@restaurant.com',
-    staffPassword: process.env.SEED_STAFF_PASSWORD ?? 'Staff@12345',
-  },
   rateLimit: {
     windowMs: Number(process.env.RATE_LIMIT_WINDOW_MS ?? 900000),
-    max: Number(process.env.RATE_LIMIT_MAX ?? 300),
+    // A whole office often shares one IP address, so this is generous; sign-in has its own limit.
+    max: Number(process.env.RATE_LIMIT_MAX ?? 3000),
   },
 };

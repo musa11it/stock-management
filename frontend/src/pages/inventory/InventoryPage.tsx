@@ -24,6 +24,7 @@ import { getErrorMessage } from '@/lib/apiClient';
 import type { Inventory } from '@/types';
 import { useProductAssignments, filterProductsForWarehouse } from '@/hooks/useProductAssignments';
 import { useAuth } from '@/hooks/useAuth';
+import { date, money } from '@/lib/format';
 
 export default function InventoryPage() {
   const queryClient = useQueryClient();
@@ -57,7 +58,7 @@ export default function InventoryPage() {
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['inventory'] });
     queryClient.invalidateQueries({ queryKey: ['stock-movements'] });
-    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    queryClient.invalidateQueries({ queryKey: ['overview'] });
     setModal(null);
   };
 
@@ -78,15 +79,15 @@ export default function InventoryPage() {
     { header: 'Min. stock', accessor: (i) => `${Number(i.product.minimumStock)} ${i.product.unit.abbreviation}` },
     ...(canSeeCost
       ? [
-          { header: 'Avg. cost', accessor: (i: Inventory) => Number(i.averageCost).toLocaleString() },
-          { header: 'Value', accessor: (i: Inventory) => (Number(i.quantity) * Number(i.averageCost)).toLocaleString() },
+          { header: 'Avg. cost', accessor: (i: Inventory) => money(i.averageCost) },
+          { header: 'Value', accessor: (i: Inventory) => money(Number(i.quantity) * Number(i.averageCost)) },
         ]
       : []),
     {
       header: 'Expiry',
       accessor: (i) => {
         if (!i.nearestExpiry) return <span className="text-slate-400">—</span>;
-        const label = new Date(i.nearestExpiry).toLocaleDateString();
+        const label = date(i.nearestExpiry);
         if (i.isExpired) return <Badge tone="red">Expired {label}</Badge>;
         if (i.isNearExpiry) return <Badge tone="amber">{label}</Badge>;
         return <span>{label}</span>;
@@ -97,13 +98,13 @@ export default function InventoryPage() {
   return (
     <div>
       <PageHeader
-        title="Inventory"
+        title="Stock Levels"
         description="Live stock levels across all warehouses."
         action={
           <div className="flex gap-2">
             <Can permission="stock.consume">
               <Button variant="outline" onClick={() => setModal('consume')}>
-                <MinusCircle className="h-4 w-4" /> Consume
+                <MinusCircle className="h-4 w-4" /> Use
               </Button>
             </Can>
             <Can permission="stock.transfer">
@@ -346,7 +347,7 @@ function ConsumeModal({ products, warehouses, onClose, onSuccess }: { products: 
     <Modal
       isOpen
       onClose={onClose}
-      title="Record restaurant consumption"
+      title="Record stock used by the business"
       footer={
         <>
           <Button variant="outline" onClick={onClose}>
@@ -385,7 +386,7 @@ function ConsumeModal({ products, warehouses, onClose, onSuccess }: { products: 
           <p className="text-xs text-amber-600">No products are assigned to this warehouse yet.</p>
         )}
         <Input label="Quantity used" type="number" step="0.01" error={errors.quantity?.message} {...register('quantity')} />
-        <Input label="Reason (optional)" placeholder="Kitchen prep" error={errors.reason?.message} {...register('reason')} />
+        <Input label="Reason (optional)" placeholder="Used for a repair" error={errors.reason?.message} {...register('reason')} />
       </form>
     </Modal>
   );

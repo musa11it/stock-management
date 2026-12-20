@@ -1,3 +1,4 @@
+import { recordPurchasePayment } from '../services/payment.service';
 import { Request, Response } from 'express';
 import { asyncHandler } from '../utils/asyncHandler';
 import { sendSuccess } from '../utils/apiResponse';
@@ -26,4 +27,8 @@ export const receive = asyncHandler(async (req: Request, res: Response) => {
 
 export const close = asyncHandler(async (req: Request, res: Response) => {
   sendSuccess(res, await purchaseService.closePurchase(req.params.id, req.body, req.user!.sub), 'Purchase closed - no further delivery expected');
+});
+
+export const pay = asyncHandler(async (req: Request, res: Response) => {
+  sendSuccess(res, await recordPurchasePayment(req.params.id, req.body, req.user!.sub), 'Payment recorded', 201);
 });

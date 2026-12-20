@@ -76,7 +76,7 @@ export async function consumeStock(input: ConsumeStockInput) {
       warehouseId: input.warehouseId,
       type: 'CONSUMPTION',
       signedQuantity: -input.quantity,
-      reason: input.reason ?? 'Restaurant consumption',
+      reason: input.reason ?? 'Used by the business',
       createdById: input.userId,
       referenceType: 'CONSUMPTION',
     });

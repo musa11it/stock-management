@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { PrismaClient, ProductType } from '@prisma/client';
 import { hashPassword } from '../utils/password';
-import { getFinishedGoodsWarehouseId } from '../services/warehouse.service';
+import { getDefaultWarehouseId } from '../services/warehouse.service';
 import { BuiltInRoleName } from '../constants/roles';
 
 export const prisma = new PrismaClient();
@@ -49,19 +49,11 @@ export async function createTestWarehouse() {
 }
 
 /**
- * getDefaultWarehouseId() (what Sale/Order fulfillment always resolves to - see
- * warehouse.service.ts) now always means "Finished Goods Store", not "the oldest warehouse".
- * Tests that need to land stock somewhere createSale()/createCustomerOrder() will actually see
- * must fetch this shared, real warehouse row rather than create their own - Warehouse.name is
- * unique, so a second "Finished Goods Store" row would collide, and the whole point is that
- * there is exactly one.
- *
- * IMPORTANT: never delete this warehouse row in a test's afterAll (other test files, and the
- * app itself, depend on it continuing to exist) - only clean up the product-scoped
- * inventory/batch/movement rows a test created inside it.
+ * The shared location a sale or production run uses when none is given (see warehouse.service.ts).
+ * Never delete it in a test's afterAll - only clean up the product rows a test created inside it.
  */
 export async function getTestSalesWarehouseId(): Promise<string> {
-  return getFinishedGoodsWarehouseId(prisma);
+  return getDefaultWarehouseId(prisma);
 }
 
 export async function createTestProduct(overrides: {

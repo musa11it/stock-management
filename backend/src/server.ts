@@ -8,7 +8,7 @@ async function main(): Promise<void> {
 
   const server = app.listen(env.port, () => {
     // eslint-disable-next-line no-console
-    console.log(`Restaurant Stock API listening on port ${env.port} [${env.nodeEnv}]`);
+    console.log(`Stock Manager API listening on port ${env.port} [${env.nodeEnv}]`);
   });
 
   const shutdown = async (signal: string) => {

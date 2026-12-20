@@ -10,6 +10,7 @@ import { getGoodsReceiptDeletable, reverseGoodsReceipt } from '@/services/goodsR
 import { getErrorMessage } from '@/lib/apiClient';
 import { cn } from '@/lib/cn';
 import type { GoodsReceipt, GoodsReceiptDeletableLine } from '@/types';
+import { money } from '@/lib/format';
 
 type GrnItem = GoodsReceipt['items'][number];
 
@@ -87,7 +88,7 @@ function DeleteForm({
       queryClient.invalidateQueries({ queryKey: ['purchases'] });
       queryClient.invalidateQueries({ queryKey: ['inventory'] });
       queryClient.invalidateQueries({ queryKey: ['stock-movements'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['overview'] });
       onDone?.(updated);
       onClose();
     },
@@ -121,7 +122,7 @@ function DeleteForm({
               <div className="flex-[2] text-sm">
                 <p className={cn('font-medium text-slate-900', fullyDeleted && 'line-through opacity-60')}>{item.product.name}</p>
                 <p className="text-xs text-slate-500">
-                  Received {Number(item.receivedQty)} {unit} @ {Number(item.unitCost).toLocaleString()}
+                  Received {Number(item.receivedQty)} {unit} @ {money(item.unitCost)}
                 </p>
                 {info && !fullyDeleted && (
                   <p className="mt-0.5 flex flex-wrap gap-x-2 text-xs">

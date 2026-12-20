@@ -5,7 +5,7 @@ describe('role-permission audit', () => {
   it('STAFF keeps exactly the operational permissions their job needs', () => {
     const staff = ROLE_PERMISSIONS.STAFF;
     // Can view assigned stock, record consumption, report wastage, and take/check customer orders.
-    for (const required of ['products.read', 'stock.read', 'stock.consume', 'wastage.read', 'wastage.create', 'menu.read', 'sales.read', 'sales.create', 'sales.update']) {
+    for (const required of ['products.read', 'stock.read', 'stock.consume', 'wastage.read', 'wastage.create', 'sales.read', 'sales.create', 'sales.update']) {
       expect(staff).toContain(required);
     }
   });
@@ -43,9 +43,5 @@ describe('role-permission audit', () => {
     for (const forbidden of ['users.create', 'users.update', 'users.delete', 'roles.read', 'roles.update', 'settings.manage', 'audit_logs.read']) {
       expect(manager).not.toContain(forbidden);
     }
-  });
-
-  it('RETAIL_USER (customer) can only place and view their own orders - nothing internal', () => {
-    expect(ROLE_PERMISSIONS.RETAIL_USER.sort()).toEqual(['orders.create', 'orders.read']);
   });
 });

@@ -1,24 +1,21 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { prisma, createTestUser, uniqueSuffix } from './helpers';
 import { createExpense, listMyExpenses, getExpenseForRecipient, getTotalPaidExpenses } from '../services/expense.service';
-import { getNetProfit } from '../services/reports.service';
+import { getOverview } from '../services/analytics.service';
 
 describe('expense management', () => {
   let managerId: string;
   let staffId: string;
   let otherStaffId: string;
-  let customerId: string;
   const expenseIds: string[] = [];
 
   beforeAll(async () => {
     const manager = await createTestUser('MANAGER');
     const staff = await createTestUser('STAFF');
     const otherStaff = await createTestUser('STAFF');
-    const customer = await createTestUser('RETAIL_USER');
     managerId = manager.id;
     staffId = staff.id;
     otherStaffId = otherStaff.id;
-    customerId = customer.id;
   });
 
   afterAll(async () => {
@@ -26,7 +23,7 @@ describe('expense management', () => {
       await prisma.expense.deleteMany({ where: { id: { in: expenseIds } } });
     }
     await prisma.auditLog.deleteMany({ where: { userId: { in: [managerId, staffId] }, entity: 'Expense' } });
-    await prisma.user.deleteMany({ where: { id: { in: [managerId, staffId, otherStaffId, customerId] } } });
+    await prisma.user.deleteMany({ where: { id: { in: [managerId, staffId, otherStaffId] } } });
     await prisma.$disconnect();
   });
 
@@ -48,12 +45,6 @@ describe('expense management', () => {
 
   it('rejects a salary payment with no recipient selected', async () => {
     await expect(createExpense({ category: 'SALARY', amount: 100000 }, managerId)).rejects.toThrow(/select the staff or manager/i);
-  });
-
-  it('rejects a salary payment to a customer (RETAIL_USER) account', async () => {
-    await expect(createExpense({ category: 'SALARY', recipientUserId: customerId, amount: 100000 }, managerId)).rejects.toThrow(
-      /staff or manager account/i,
-    );
   });
 
   it('records a non-salary expense with a free-text recipient/description', async () => {
@@ -96,12 +87,9 @@ describe('expense management', () => {
     const after = await getTotalPaidExpenses({});
     expect(after - before).toBe(12345);
 
-    const netProfit = await getNetProfit({});
-    expect(netProfit.expenseCost).toBeGreaterThanOrEqual(after);
-    // netProfit must reflect the expense deduction using the exact same numbers reported.
-    expect(netProfit.netProfit).toBeCloseTo(
-      netProfit.grossProfit - netProfit.wastageCost - netProfit.consumptionCost - netProfit.adjustmentLossCost + netProfit.adjustmentGainValue - netProfit.expenseCost,
-      2,
-    );
+    const { money } = await getOverview('ALL');
+    expect(money.expenses).toBeGreaterThanOrEqual(after);
+    // Net profit reflects the expense using the exact same numbers reported.
+    expect(money.netProfit).toBeCloseTo(money.grossProfit - money.expenses - money.wastage - money.used + money.adjustments, 1);
   });
 });

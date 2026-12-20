@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
@@ -17,10 +17,11 @@ const schema = z.object({
 });
 type FormValues = z.infer<typeof schema>;
 
-const demoAccounts = [
-  { role: 'Super Admin', email: 'admin@restaurant.com', password: 'Admin@12345' },
-  { role: 'Manager', email: 'manager@restaurant.com', password: 'Manager@12345' },
-  { role: 'Staff', email: 'staff@restaurant.com', password: 'Staff@12345' },
+// Shortcut buttons for local development only; a hosted build never shows passwords.
+const demoAccounts = !import.meta.env.DEV ? [] : [
+  { role: 'Super Admin', email: 'admin@example.com', password: 'Admin@12345' },
+  { role: 'Manager', email: 'manager@example.com', password: 'Manager@12345' },
+  { role: 'Staff', email: 'staff@example.com', password: 'Staff@12345' },
 ];
 
 export default function LoginPage() {
@@ -59,39 +60,36 @@ export default function LoginPage() {
       )}
 
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-        <Input label="Email address" type="email" placeholder="you@restaurant.com" error={errors.email?.message} {...register('email')} />
-        <Input label="Password" type="password" placeholder="••••••••" error={errors.password?.message} {...register('password')} />
+        <Input label="Email address" type="email" placeholder="you@company.com" autoComplete="username" error={errors.email?.message} {...register('email')} />
+        <Input label="Password" type="password" placeholder="••••••••" autoComplete="current-password" error={errors.password?.message} {...register('password')} />
         <Button type="submit" className="w-full" isLoading={isSubmitting}>
           Sign in
         </Button>
       </form>
 
-      <p className="mt-4 text-center text-sm text-slate-500">
-        Don't have an account?{' '}
-        <Link to="/register" className="font-medium text-brand-600 hover:text-brand-700">
-          Create one
-        </Link>
-      </p>
+      <p className="mt-4 text-center text-sm text-slate-500">Forgot your password? Ask your administrator to set a new one.</p>
 
-      <div className="mt-6 rounded-lg border border-dashed border-slate-300 p-3">
-        <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-400">Demo accounts</p>
-        <div className="space-y-1">
-          {demoAccounts.map((acc) => (
-            <button
-              key={acc.email}
-              type="button"
-              onClick={() => {
-                setValue('email', acc.email);
-                setValue('password', acc.password);
-              }}
-              className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs hover:bg-slate-50"
-            >
-              <span className="font-medium text-slate-700">{acc.role}</span>
-              <span className="text-slate-400">{acc.email}</span>
-            </button>
-          ))}
+      {demoAccounts.length > 0 && (
+        <div className="mt-6 rounded-lg border border-dashed border-slate-300 p-3">
+          <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-400">Demo accounts</p>
+          <div className="space-y-1">
+            {demoAccounts.map((acc) => (
+              <button
+                key={acc.email}
+                type="button"
+                onClick={() => {
+                  setValue('email', acc.email);
+                  setValue('password', acc.password);
+                }}
+                className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs hover:bg-slate-50"
+              >
+                <span className="font-medium text-slate-700">{acc.role}</span>
+                <span className="text-slate-400">{acc.email}</span>
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

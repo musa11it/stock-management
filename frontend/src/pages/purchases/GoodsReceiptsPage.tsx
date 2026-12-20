@@ -19,6 +19,7 @@ import { warehouseService } from '@/services/catalog.service';
 import { getErrorMessage } from '@/lib/apiClient';
 import type { GoodsReceipt, GrnStatus } from '@/types';
 import { ReverseGoodsReceiptModal } from './ReverseGoodsReceiptModal';
+import { date, dateTime, money } from '@/lib/format';
 
 const statusTone: Record<GrnStatus, 'green' | 'red' | 'slate'> = { POSTED: 'green', CANCELLED: 'red', DRAFT: 'slate' };
 /** User-facing wording: a CANCELLED GRN is shown as DELETED (it is kept for history, but no longer counts). */
@@ -58,10 +59,10 @@ export default function GoodsReceiptsPage() {
         </button>
       ),
     },
-    { header: 'Supplier', accessor: (g) => g.supplier.name },
+    { header: 'Vendor', accessor: (g) => g.supplier.name },
     { header: 'Warehouse', accessor: (g) => g.warehouse.name },
     { header: 'Received by', accessor: (g) => `${g.receivedBy.firstName} ${g.receivedBy.lastName}` },
-    { header: 'Date', accessor: (g) => new Date(g.receivedDate).toLocaleString() },
+    { header: 'Date', accessor: (g) => dateTime(g.receivedDate) },
     { header: 'Items', accessor: (g) => g.items.length },
     {
       header: 'Status',
@@ -115,7 +116,7 @@ export default function GoodsReceiptsPage() {
             <p>
               Received by {selected.receivedBy.firstName} {selected.receivedBy.lastName}
             </p>
-            <p>Date: {new Date(selected.receivedDate).toLocaleString()}</p>
+            <p>Date: {dateTime(selected.receivedDate)}</p>
             <p>
               Status:{' '}
               <Badge tone={hasReversals(selected) ? 'amber' : statusTone[selected.status]}>
@@ -127,12 +128,13 @@ export default function GoodsReceiptsPage() {
               <p className="col-span-2 rounded-md bg-red-50 px-3 py-2 text-red-700">
                 Deleted
                 {selected.cancelledBy && ` by ${selected.cancelledBy.firstName} ${selected.cancelledBy.lastName}`}
-                {selected.cancelledAt && ` on ${new Date(selected.cancelledAt).toLocaleString()}`}
+                {selected.cancelledAt && ` on ${dateTime(selected.cancelledAt)}`}
                 {selected.cancelReason && ` - ${selected.cancelReason}`}
               </p>
             )}
           </div>
           <div className="overflow-hidden rounded-lg border border-slate-200">
+            <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50 text-slate-500">
@@ -160,13 +162,14 @@ export default function GoodsReceiptsPage() {
                         '-'
                       )}
                     </td>
-                    <td className="px-4 py-2.5">{Number(item.unitCost).toLocaleString()}</td>
+                    <td className="px-4 py-2.5">{money(item.unitCost)}</td>
                     <td className="px-4 py-2.5 text-slate-500">{item.batchNumber ?? '-'}</td>
-                    <td className="px-4 py-2.5 text-slate-500">{item.expiryDate ? new Date(item.expiryDate).toLocaleDateString() : '-'}</td>
+                    <td className="px-4 py-2.5 text-slate-500">{item.expiryDate ? date(item.expiryDate) : '-'}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
           {selected.status === 'POSTED' && selected.items.some((i) => Number(i.receivedQty) > Number(i.reversedQty)) && (
             <Can permission="goods_receipts.cancel">

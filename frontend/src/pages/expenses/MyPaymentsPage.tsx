@@ -13,6 +13,7 @@ import { listMyExpenses } from '@/services/expense.service';
 import { getErrorMessage } from '@/lib/apiClient';
 import { ExpenseReceiptModal } from '@/components/receipt/ExpenseReceipt';
 import type { Expense, ExpenseCategory } from '@/types';
+import { dateTime, money } from '@/lib/format';
 
 const categoryLabel: Record<ExpenseCategory, string> = {
   SALARY: 'Salary / Staff Payment',
@@ -39,8 +40,8 @@ export default function MyPaymentsPage() {
   const columns: Column<Expense>[] = [
     { header: 'Reference #', accessor: (e) => <span className="font-medium text-slate-900">{e.expenseNumber}</span> },
     { header: 'Category', accessor: (e) => <Badge tone="slate">{categoryLabel[e.category]}</Badge> },
-    { header: 'Amount', accessor: (e) => Number(e.amount).toLocaleString() },
-    { header: 'Date', accessor: (e) => new Date(e.createdAt).toLocaleString() },
+    { header: 'Amount', accessor: (e) => money(e.amount) },
+    { header: 'Date', accessor: (e) => dateTime(e.createdAt) },
     { header: 'Status', accessor: () => <Badge tone="green">Paid</Badge> },
     {
       header: '',
@@ -63,7 +64,7 @@ export default function MyPaymentsPage() {
 
   return (
     <div>
-      <PageHeader title="My Payments" description="Payments the restaurant has made out to you." />
+      <PageHeader title="My Payments" description="Payments the company has made to you." />
 
       <Card>
         {isLoading ? (

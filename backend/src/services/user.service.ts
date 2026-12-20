@@ -93,11 +93,15 @@ export async function createUser(
 
 export async function updateUser(
   id: string,
-  input: { firstName?: string; lastName?: string; phone?: string; roleName?: string; status?: UserStatus; managerId?: string | null },
+  input: { password?: string; firstName?: string; lastName?: string; phone?: string; roleName?: string; status?: UserStatus; managerId?: string | null },
   actorId: string,
 ) {
   const existing = await prisma.user.findUnique({ where: { id }, include: { role: true } });
   if (!existing) throw AppError.notFound('User not found');
+
+  if (input.password && id !== actorId && (await userHoldsWildcard(id)) && !(await userHoldsWildcard(actorId))) {
+    throw AppError.forbidden('Only a full-access user can reset this password');
+  }
 
   let roleId: string | undefined;
   if (input.roleName) {
@@ -126,6 +130,7 @@ export async function updateUser(
       phone: input.phone,
       status: input.status,
       managerId: input.managerId,
+      ...(input.password ? { passwordHash: await hashPassword(input.password) } : {}),
       ...(roleId ? { roleId } : {}),
     },
     select: userSelect,

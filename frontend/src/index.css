@@ -52,6 +52,37 @@ body {
   background-color: theme(colors.slate.400);
 }
 
+/* Keep content clear of the phone's home indicator. */
+.safe-bottom {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+@media (max-width: 639px) {
+  .sheet {
+    animation: sheet-up 0.18s ease-out;
+  }
+  /* 16px stops iOS from zooming into a focused field. */
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(2rem);
+    opacity: 0.6;
+  }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 .skeleton {
   @apply animate-pulse bg-slate-200 rounded;
 }

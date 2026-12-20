@@ -17,34 +17,6 @@ async function issueTokens(user: { id: string; email: string; role: { name: stri
   return { accessToken, refreshToken, permissions };
 }
 
-export async function register(input: { firstName: string; lastName: string; email: string; phone?: string; password: string }) {
-  const existing = await prisma.user.findUnique({ where: { email: input.email } });
-  if (existing) {
-    throw AppError.conflict('An account with this email already exists', 'EMAIL_TAKEN');
-  }
-
-  const role = await prisma.role.findUnique({ where: { name: 'RETAIL_USER' } });
-  if (!role) throw AppError.internal('Default role not configured. Run database seed.');
-
-  const passwordHash = await hashPassword(input.password);
-  const user = await prisma.user.create({
-    data: {
-      firstName: input.firstName,
-      lastName: input.lastName,
-      email: input.email,
-      phone: input.phone,
-      passwordHash,
-      roleId: role.id,
-    },
-    include: { role: true },
-  });
-
-  await writeAuditLog({ userId: user.id, action: 'USER_CREATED', entity: 'User', entityId: user.id, newValue: { email: user.email, role: role.name } });
-
-  const tokens = await issueTokens(user);
-  return { user, ...tokens };
-}
-
 export async function login(email: string, password: string, meta: { ipAddress?: string; userAgent?: string }) {
   const user = await prisma.user.findUnique({ where: { email }, include: { role: true } });
   if (!user) {

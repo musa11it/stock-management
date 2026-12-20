@@ -13,6 +13,7 @@ import { requisitionCrud, decideRequisition, cancelRequisition } from '@/service
 import { getErrorMessage } from '@/lib/apiClient';
 import type { RequisitionStatus } from '@/types';
 import { ConvertToPurchaseModal } from './ConvertToPurchaseModal';
+import { date } from '@/lib/format';
 
 const statusTone: Record<RequisitionStatus, 'slate' | 'amber' | 'green' | 'blue' | 'red' | 'purple'> = {
   DRAFT: 'slate',
@@ -85,7 +86,7 @@ export default function RequisitionDetailPage() {
           </div>
           <p className="mt-1 text-sm text-slate-500">
             Requested by {requisition.requestedBy.firstName} {requisition.requestedBy.lastName} · {requisition.warehouse.name} ·{' '}
-            {new Date(requisition.createdAt).toLocaleDateString()}
+            {date(requisition.createdAt)}
           </p>
         </div>
         <div className="flex gap-2">
@@ -122,6 +123,7 @@ export default function RequisitionDetailPage() {
             <CardTitle>Items</CardTitle>
           </CardHeader>
           <CardContent className="p-0">
+            <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50 text-slate-500">
@@ -155,7 +157,7 @@ export default function RequisitionDetailPage() {
                             {(item.issues ?? []).map((issue) => (
                               <p key={issue.id} className="mt-0.5 text-xs text-slate-500">
                                 {Number(issue.quantity)} {issue.mode === 'ISSUE' ? 'issued from' : 'transferred from'} {issue.fromWarehouse.name} ·{' '}
-                                {issue.issuedBy.firstName} · {new Date(issue.createdAt).toLocaleDateString()}
+                                {issue.issuedBy.firstName} · {date(issue.createdAt)}
                               </p>
                             ))}
                           </div>
@@ -171,6 +173,7 @@ export default function RequisitionDetailPage() {
                 })}
               </tbody>
             </table>
+            </div>
           </CardContent>
         </Card>
 
@@ -181,11 +184,11 @@ export default function RequisitionDetailPage() {
           <CardContent className="space-y-2 text-sm text-slate-600">
             {requisition.reason && <p>Reason: {requisition.reason}</p>}
             {requisition.notes && <p>Notes: {requisition.notes}</p>}
-            {requisition.neededByDate && <p>Needed by: {new Date(requisition.neededByDate).toLocaleDateString()}</p>}
+            {requisition.neededByDate && <p>Needed by: {date(requisition.neededByDate)}</p>}
             {requisition.approvedBy && (
               <p>
                 Decided by {requisition.approvedBy.firstName} {requisition.approvedBy.lastName}
-                {requisition.approvedAt && ` · ${new Date(requisition.approvedAt).toLocaleDateString()}`}
+                {requisition.approvedAt && ` · ${date(requisition.approvedAt)}`}
               </p>
             )}
             {requisition.rejectedReason && <p className="text-red-600">Rejected: {requisition.rejectedReason}</p>}

@@ -6,7 +6,6 @@ import { Toaster } from 'react-hot-toast'
 import './index.css'
 import App from './App.tsx'
 import { AuthProvider } from './contexts/AuthContext'
-import { CartProvider } from './contexts/CartContext'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -23,10 +22,8 @@ createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <AuthProvider>
-          <CartProvider>
-            <App />
-            <Toaster position="top-right" toastOptions={{ duration: 3500 }} />
-          </CartProvider>
+          <App />
+          <Toaster position="top-center" toastOptions={{ duration: 3500 }} />
         </AuthProvider>
       </BrowserRouter>
     </QueryClientProvider>

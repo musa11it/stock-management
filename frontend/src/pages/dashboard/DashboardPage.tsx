@@ -1,318 +1,202 @@
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Package, DollarSign, AlertTriangle, ShoppingCart, Receipt, Trash2, TrendingUp, TrendingDown } from 'lucide-react';
-import { PageHeader } from '@/components/common/PageHeader';
-import { StatCard } from '@/components/common/StatCard';
+import { Link } from 'react-router-dom';
+import { AlertTriangle, ArrowRight, Banknote, HandCoins, Package, Plus, Receipt, ShoppingCart, TrendingUp, Wallet } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { PageSpinner } from '@/components/ui/Spinner';
 import { ErrorState } from '@/components/ui/ErrorState';
-import { EmptyState } from '@/components/ui/EmptyState';
-import { Badge } from '@/components/ui/Badge';
-import { fetchDashboardSummary, fetchNetProfit } from '@/services/dashboard.service';
+import { Can } from '@/components/common/Can';
+import { PeriodTabs, PERIOD_LABELS } from '@/components/common/PeriodTabs';
+import { ActivityList } from '@/components/common/ActivityList';
+import { useOverview } from '@/hooks/useOverview';
+import { useAuth } from '@/hooks/useAuth';
 import { getErrorMessage } from '@/lib/apiClient';
+import { money, qty } from '@/lib/format';
 import { cn } from '@/lib/cn';
-import type { NetProfitPeriod } from '@/types';
+import { TrendChart } from './TrendChart';
 
-const PERIOD_OPTIONS: { value: NetProfitPeriod; label: string }[] = [
-  { value: 'TODAY', label: 'Today' },
-  { value: 'WEEK', label: 'This Week' },
-  { value: 'MONTH', label: 'This Month' },
-  { value: 'YEAR', label: 'This Year' },
-  { value: 'ALL', label: 'All Time' },
+const actions = [
+  { label: 'New sale', to: '/sales', icon: Receipt, permission: 'sales.create' },
+  { label: 'Buy stock', to: '/purchases', icon: ShoppingCart, permission: 'purchases.create' },
+  { label: 'Add product', to: '/products', icon: Plus, permission: 'products.create' },
+  { label: 'Expense', to: '/expenses', icon: Wallet, permission: 'expenses.create' },
 ];
 
 export default function DashboardPage() {
-  const [netProfitPeriod, setNetProfitPeriod] = useState<NetProfitPeriod>('TODAY');
-
-  const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ['dashboard'],
-    queryFn: fetchDashboardSummary,
-    refetchInterval: 60_000,
-  });
-
-  // A prefix of the ['dashboard'] key, so every existing invalidateQueries({ queryKey: ['dashboard'] })
-  // call (sales, wastage, purchases, adjustments, expenses, ...) already refreshes this too -
-  // no page had to change to satisfy "update automatically".
-  const {
-    data: netProfit,
-    isLoading: isNetProfitLoading,
-    isFetching: isNetProfitFetching,
-    isError: isNetProfitError,
-    error: netProfitError,
-    refetch: refetchNetProfit,
-  } = useQuery({
-    queryKey: ['dashboard', 'net-profit', netProfitPeriod],
-    queryFn: () => fetchNetProfit(netProfitPeriod),
-    refetchInterval: 60_000,
-  });
+  const { user } = useAuth();
+  const { period, setPeriod, data, isLoading, isError, error, refetch } = useOverview('TODAY');
 
   if (isLoading) return <PageSpinner />;
   if (isError || !data) return <ErrorState message={getErrorMessage(error)} onRetry={refetch} />;
 
-  const chartData = data.salesOverview
-    .slice()
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .map((d) => ({ ...d, label: new Date(d.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) }));
+  const { money: m, products, vendors, activity, trend } = data;
+  const topSellers = products.filter((p) => p.revenue > 0).slice(0, 6);
+  const low = products.filter((p) => p.lowStock);
+  const best = topSellers[0]?.revenue ?? 0;
+
+  const headline = [
+    { label: 'Sales', value: m.revenue, note: `${m.salesCount} sale${m.salesCount === 1 ? '' : 's'}`, icon: Banknote, tone: 'text-brand-600' },
+    {
+      label: 'Net profit',
+      value: m.netProfit,
+      note: 'after cost, expenses and losses',
+      icon: TrendingUp,
+      tone: m.netProfit < 0 ? 'text-red-600' : 'text-emerald-600',
+    },
+    { label: 'Purchases received', value: m.purchased, note: m.produced > 0 ? `Produced ${money(m.produced)}` : 'from vendors', icon: ShoppingCart, tone: 'text-orange-600' },
+    { label: 'Stock value', value: m.stockValue, note: 'on the shelves now', icon: Package, tone: 'text-slate-700' },
+  ];
+
+  const moneyRows = [
+    { label: 'Money received', value: m.cashIn, hint: 'from customers' },
+    { label: 'Money paid out', value: m.cashOut, hint: 'vendors and expenses' },
+    { label: 'Customers owe you', value: m.customersOwe, hint: 'total outstanding', to: '/sales' },
+    { label: 'You owe vendors', value: m.weOwe, hint: 'total outstanding', to: '/purchases' },
+  ];
 
   return (
-    <div>
-      <PageHeader title="Dashboard" description="A real-time snapshot of your restaurant's inventory and operations." />
-
-      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard
-          label="Today's profit"
-          value={data.todayProfit.profit.toLocaleString()}
-          subtext={`Revenue ${data.todayProfit.revenue.toLocaleString()} − Cost ${data.todayProfit.cogs.toLocaleString()}`}
-          icon={data.todayProfit.profit >= 0 ? TrendingUp : TrendingDown}
-          tone={data.todayProfit.profit >= 0 ? 'green' : 'red'}
-        />
-        <StatCard
-          label="Today's sales"
-          value={data.todaySales.total.toLocaleString()}
-          subtext={`${data.todaySales.count} transactions`}
-          icon={Receipt}
-          tone="purple"
-        />
-        <StatCard label="Active products" value={String(data.totalProducts)} icon={Package} tone="brand" />
-        <StatCard label="Low stock alerts" value={String(data.lowStockCount)} icon={AlertTriangle} tone="red" />
+    <div className="space-y-4">
+      <div>
+        <h1 className="text-xl font-semibold text-slate-900">Hello, {user?.firstName}</h1>
+        <p className="text-sm text-slate-500">Here is what happened in your business.</p>
       </div>
 
-      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <StatCard label="Inventory value" value={data.inventoryValue.toLocaleString()} icon={DollarSign} tone="green" />
-        <StatCard
-          label="Today's purchases"
-          value={data.todayPurchases.total.toLocaleString()}
-          subtext={`${data.todayPurchases.count} orders`}
-          icon={ShoppingCart}
-          tone="brand"
-        />
-        <StatCard
-          label="Today's wastage"
-          value={String(data.todayWastage.quantity)}
-          subtext={`${data.todayWastage.count} reports`}
-          icon={Trash2}
-          tone="amber"
-        />
+      <div className="grid grid-cols-4 gap-2 sm:flex">
+        {actions.map((a) => (
+          <Can key={a.to} permission={a.permission}>
+            <Link
+              to={a.to}
+              className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-2 text-center text-xs font-medium text-slate-700 active:bg-slate-100 sm:min-h-11 sm:flex-row sm:gap-2 sm:px-4 sm:text-sm"
+            >
+              <a.icon className="h-5 w-5 text-brand-600" />
+              {a.label}
+            </Link>
+          </Can>
+        ))}
       </div>
 
-      <Card className="mb-6">
-        <CardHeader>
-          <CardTitle>What today's profit is made of</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="mb-4 grid grid-cols-3 gap-4 rounded-lg bg-slate-50 p-4 text-center">
-            <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Revenue</p>
-              <p className="mt-1 text-lg font-semibold text-slate-900">{data.todayProfit.revenue.toLocaleString()}</p>
-            </div>
-            <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Ingredient cost</p>
-              <p className="mt-1 text-lg font-semibold text-slate-900">-{data.todayProfit.cogs.toLocaleString()}</p>
-            </div>
-            <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Profit</p>
-              <p className={`mt-1 text-lg font-semibold ${data.todayProfit.profit >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
-                {data.todayProfit.profit.toLocaleString()}
-              </p>
-            </div>
-          </div>
-
-          {data.todayIngredientUsage.length === 0 ? (
-            <p className="py-4 text-center text-sm text-slate-400">No completed orders yet today - ingredient usage will appear here.</p>
-          ) : (
-            <>
-              <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">Ingredients used today, by cost</p>
-              <div className="space-y-2">
-                {data.todayIngredientUsage.map((row) => (
-                  <div key={row.productId} className="flex items-center justify-between text-sm">
-                    <span className="text-slate-700">
-                      {row.productName} <span className="text-slate-400">· {row.quantity.toFixed(2)} {row.unit}</span>
-                    </span>
-                    <span className="font-medium text-slate-900">{row.cost.toLocaleString()}</span>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
-
-      <Card className="mb-6">
-        <CardHeader>
-          <CardTitle>Net Profit</CardTitle>
-          <div className="flex flex-wrap justify-end gap-1.5">
-            {PERIOD_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => setNetProfitPeriod(opt.value)}
-                aria-pressed={netProfitPeriod === opt.value}
-                className={cn(
-                  'rounded-full px-3 py-1.5 text-xs font-medium transition-colors',
-                  netProfitPeriod === opt.value
-                    ? 'bg-brand-600 text-white shadow-sm'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200',
-                )}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </CardHeader>
-        <CardContent>
-          {isNetProfitLoading ? (
-            <div className="space-y-2">
-              {Array.from({ length: 7 }).map((_, i) => (
-                <div key={i} className="skeleton h-5 w-full" />
-              ))}
-            </div>
-          ) : isNetProfitError || !netProfit ? (
-            <ErrorState message={getErrorMessage(netProfitError)} onRetry={refetchNetProfit} />
-          ) : (
-            <div className={cn('space-y-2 text-sm transition-opacity', isNetProfitFetching && 'opacity-60')}>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-600">Gross profit (revenue − ingredient cost)</span>
-                <span className="font-medium text-slate-900">{netProfit.grossProfit.toLocaleString()}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-600">Wastage / damaged stock</span>
-                <span className="font-medium text-red-600">-{netProfit.wastageCost.toLocaleString()}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-600">Internal consumption</span>
-                <span className="font-medium text-red-600">-{netProfit.consumptionCost.toLocaleString()}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-600">Stock adjustments (decrease)</span>
-                <span className="font-medium text-red-600">-{netProfit.adjustmentLossCost.toLocaleString()}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-600">Stock adjustments (increase)</span>
-                <span className="font-medium text-emerald-600">+{netProfit.adjustmentGainValue.toLocaleString()}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-600">Expenses</span>
-                <span className="font-medium text-red-600">-{netProfit.expenseCost.toLocaleString()}</span>
-              </div>
-
-              <div
-                className={cn(
-                  'mt-3 flex flex-col items-start justify-between gap-1 rounded-xl border-t-0 p-4 sm:flex-row sm:items-center',
-                  netProfit.netProfit >= 0 ? 'bg-emerald-50' : 'bg-red-50',
-                )}
-              >
-                <div>
-                  <span className="block text-xs font-medium uppercase tracking-wide text-slate-500">
-                    Net Profit · {PERIOD_OPTIONS.find((o) => o.value === netProfitPeriod)?.label}
-                  </span>
+      <div>
+        <PeriodTabs value={period} onChange={setPeriod} />
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {headline.map((card) => (
+            <Card key={card.label}>
+              <div className="p-3 sm:p-5">
+                <div className="flex items-center gap-2 text-xs font-medium text-slate-500 sm:text-sm">
+                  <card.icon className={cn('h-4 w-4 shrink-0', card.tone)} />
+                  {card.label}
                 </div>
-                <span className={cn('text-3xl font-bold tracking-tight sm:text-4xl', netProfit.netProfit >= 0 ? 'text-emerald-600' : 'text-red-600')}>
-                  {netProfit.netProfit.toLocaleString()}
-                </span>
+                <p className={cn('mt-1 break-words text-lg font-semibold sm:text-2xl', card.label === 'Net profit' ? card.tone : 'text-slate-900')}>{money(card.value)}</p>
+                <p className="text-xs text-slate-400">{card.note}</p>
               </div>
+            </Card>
+          ))}
+        </div>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <span className="flex items-center gap-2">
+              <HandCoins className="h-4 w-4 text-slate-400" /> Money
+            </span>
+          </CardTitle>
+        </CardHeader>
+        <div className="grid grid-cols-2 gap-px bg-slate-100 lg:grid-cols-4">
+          {moneyRows.map((row) => (
+            <div key={row.label} className="bg-white p-3 sm:p-4">
+              <p className="text-xs text-slate-500">{row.label}</p>
+              <p className="break-words font-semibold text-slate-900">{money(row.value)}</p>
+              {row.to ? (
+                <Link to={row.to} className="text-xs text-brand-600">
+                  {row.hint}
+                </Link>
+              ) : (
+                <p className="text-xs text-slate-400">{row.hint}</p>
+              )}
             </div>
-          )}
-        </CardContent>
+          ))}
+        </div>
       </Card>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
+      <TrendChart data={trend} title={period === 'TODAY' ? 'Last 7 days' : PERIOD_LABELS[period]} />
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Card>
           <CardHeader>
-            <CardTitle>Sales overview (last 7 days)</CardTitle>
+            <SectionTitle title="Best sellers" to="/reports" />
           </CardHeader>
-          <CardContent>
-            {chartData.length === 0 ? (
-              <EmptyState title="No sales yet" description="Sales from the last 7 days will appear here." />
-            ) : (
-              <div className="h-64 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#2563eb" stopOpacity={0.25} />
-                        <stop offset="100%" stopColor="#2563eb" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                    <XAxis dataKey="label" tick={{ fontSize: 12, fill: '#94a3b8' }} axisLine={{ stroke: '#e2e8f0' }} tickLine={false} />
-                    <YAxis tick={{ fontSize: 12, fill: '#94a3b8' }} axisLine={false} tickLine={false} width={48} />
-                    <Tooltip
-                      contentStyle={{ borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 13 }}
-                      formatter={(value) => [Number(value).toLocaleString(), 'Sales']}
-                    />
-                    <Area type="monotone" dataKey="total" stroke="#2563eb" strokeWidth={2} fill="url(#salesFill)" />
-                  </AreaChart>
-                </ResponsiveContainer>
+          <CardContent className="space-y-3">
+            {topSellers.length === 0 && <p className="text-center text-sm text-slate-400">No sales in this period yet.</p>}
+            {topSellers.map((p) => (
+              <div key={p.productId}>
+                <div className="flex justify-between gap-3 text-sm">
+                  <span className="truncate font-medium text-slate-800">{p.name}</span>
+                  <span className="shrink-0 tabular-nums text-slate-700">{money(p.revenue)}</span>
+                </div>
+                <div className="mt-1 h-1.5 rounded-full bg-slate-100">
+                  <div className="h-1.5 rounded-full bg-brand-600" style={{ width: `${(p.revenue / best) * 100}%` }} />
+                </div>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  {qty(p.sold, p.unit)} sold · profit {money(p.profit)}
+                </p>
               </div>
-            )}
+            ))}
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
-            <CardTitle>Low stock products</CardTitle>
+            <SectionTitle title="Vendors" to="/reports?tab=vendors" />
           </CardHeader>
-          <CardContent className="max-h-64 space-y-3 overflow-y-auto">
-            {data.lowStockProducts.length === 0 ? (
-              <p className="py-6 text-center text-sm text-slate-400">All products are well stocked.</p>
-            ) : (
-              data.lowStockProducts.map((inv) => (
-                <div key={inv.id} className="flex items-center justify-between text-sm">
-                  <div>
-                    <p className="font-medium text-slate-800">{inv.product.name}</p>
-                    <p className="text-xs text-slate-400">{inv.warehouse.name}</p>
-                  </div>
-                  <Badge tone="red">
-                    {Number(inv.quantity)} {inv.product.unit.abbreviation}
-                  </Badge>
+          <ul className="divide-y divide-slate-100">
+            {vendors.length === 0 && <li className="px-4 py-6 text-center text-sm text-slate-400">No purchases yet.</li>}
+            {vendors.slice(0, 5).map((v) => (
+              <li key={v.supplierId} className="px-4 py-3">
+                <div className="flex justify-between gap-3 text-sm">
+                  <span className="truncate font-medium text-slate-800">{v.name}</span>
+                  <span className="shrink-0 tabular-nums text-slate-700">{money(v.received)}</span>
                 </div>
-              ))
-            )}
-          </CardContent>
+                <p className="text-xs text-slate-400">
+                  Their goods sold {money(v.soldRevenue)}
+                  {v.owed > 0 && <span className="text-amber-600"> · you owe {money(v.owed)}</span>}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <SectionTitle title={`Low stock (${low.length})`} to="/inventory" />
+          </CardHeader>
+          <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
+            {low.length === 0 && <li className="px-4 py-6 text-center text-sm text-slate-400">Everything is above its minimum.</li>}
+            {low.map((p) => (
+              <li key={p.productId} className="flex items-center gap-3 px-4 py-2.5">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
+                <span className="min-w-0 flex-1 truncate text-sm text-slate-800">{p.name}</span>
+                <span className="shrink-0 text-sm font-semibold tabular-nums text-red-600">{qty(p.onHand, p.unit)}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <SectionTitle title="Latest movements" to="/reports?tab=activity" />
+          </CardHeader>
+          <ActivityList items={activity.slice(0, 6)} />
         </Card>
       </div>
+    </div>
+  );
+}
 
-      <Card className="mt-4">
-        <CardHeader>
-          <CardTitle>Recent stock movements</CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
-          {data.recentStockMovements.length === 0 ? (
-            <EmptyState title="No stock movements yet" />
-          ) : (
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-100 bg-slate-50 text-slate-500">
-                  <th className="px-5 py-2.5 font-medium">Product</th>
-                  <th className="px-5 py-2.5 font-medium">Type</th>
-                  <th className="px-5 py-2.5 font-medium">Quantity</th>
-                  <th className="px-5 py-2.5 font-medium">By</th>
-                  <th className="px-5 py-2.5 font-medium">When</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {data.recentStockMovements.map((m) => (
-                  <tr key={m.id}>
-                    <td className="px-5 py-2.5 font-medium text-slate-800">{m.product.name}</td>
-                    <td className="px-5 py-2.5">
-                      <Badge tone="slate">{m.type.replace('_', ' ')}</Badge>
-                    </td>
-                    <td className={`px-5 py-2.5 ${Number(m.quantity) >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
-                      {Number(m.quantity) >= 0 ? '+' : ''}
-                      {Number(m.quantity)} {m.product.unit.abbreviation}
-                    </td>
-                    <td className="px-5 py-2.5 text-slate-500">
-                      {m.createdBy.firstName} {m.createdBy.lastName}
-                    </td>
-                    <td className="px-5 py-2.5 text-slate-400">{new Date(m.createdAt).toLocaleString()}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </CardContent>
-      </Card>
+function SectionTitle({ title, to }: { title: string; to: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <CardTitle>{title}</CardTitle>
+      <Link to={to} className="flex items-center gap-1 text-sm font-medium text-brand-600">
+        View all <ArrowRight className="h-3.5 w-3.5" />
+      </Link>
     </div>
   );
 }

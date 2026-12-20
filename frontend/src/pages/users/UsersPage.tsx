@@ -24,12 +24,12 @@ import { getErrorMessage } from '@/lib/apiClient';
 import { useAuth } from '@/hooks/useAuth';
 import { UserPermissionChecklist } from './UserPermissionChecklist';
 import type { BuiltInRoleName, User, UserStatus } from '@/types';
+import { dateTime } from '@/lib/format';
 
 const roleTone: Partial<Record<BuiltInRoleName, 'purple' | 'blue' | 'green' | 'slate'>> = {
   SUPER_ADMIN: 'purple',
   MANAGER: 'blue',
   STAFF: 'green',
-  RETAIL_USER: 'slate',
 };
 
 const statusTone: Record<UserStatus, 'green' | 'slate' | 'red'> = {
@@ -52,6 +52,7 @@ const updateSchema = z.object({
   phone: z.string().optional(),
   roleName: z.string().min(1, 'Select a role'),
   status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']),
+  password: z.string().refine((v) => v === '' || v.length >= 8, 'At least 8 characters').optional(),
 });
 type CreateValues = z.infer<typeof createSchema>;
 type UpdateValues = z.infer<typeof updateSchema>;
@@ -84,7 +85,7 @@ export default function UsersPage() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, values }: { id: string; values: UpdateValues }) => userService.update(id, values),
+    mutationFn: ({ id, values }: { id: string; values: UpdateValues }) => userService.update(id, { ...values, password: values.password || undefined }),
     onSuccess: () => {
       toast.success('User updated successfully');
       queryClient.invalidateQueries({ queryKey: ['users'] });
@@ -128,7 +129,7 @@ export default function UsersPage() {
     },
     {
       header: 'Last login',
-      accessor: (u) => (u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : <span className="text-slate-400">Never</span>),
+      accessor: (u) => (u.lastLoginAt ? dateTime(u.lastLoginAt) : <span className="text-slate-400">Never</span>),
     },
     {
       header: '',
@@ -311,6 +312,9 @@ function UserFormModal({
         {fields === 'create' && <Input label="Email" type="email" error={errors.email?.message} {...register('email')} />}
         <Input label="Phone (optional)" error={errors.phone?.message} {...register('phone')} />
         {fields === 'create' && <Input label="Temporary password" type="password" error={errors.password?.message} {...register('password')} />}
+        {fields === 'edit' && (
+          <Input label="New password (leave blank to keep)" type="password" autoComplete="new-password" error={errors.password?.message} {...register('password')} />
+        )}
         <div className="grid grid-cols-2 gap-3">
           <Select label="Role" error={errors.roleName?.message} disabled={roleDisabled} {...register('roleName')}>
             {roleOptions.map((r) => (
