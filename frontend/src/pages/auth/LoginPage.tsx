@@ -17,13 +17,6 @@ const schema = z.object({
 });
 type FormValues = z.infer<typeof schema>;
 
-// Shortcut buttons for local development only; a hosted build never shows passwords.
-const demoAccounts = !import.meta.env.DEV ? [] : [
-  { role: 'Super Admin', email: 'admin@example.com', password: 'Admin@12345' },
-  { role: 'Manager', email: 'manager@example.com', password: 'Manager@12345' },
-  { role: 'Staff', email: 'staff@example.com', password: 'Staff@12345' },
-];
-
 export default function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
@@ -33,7 +26,6 @@ export default function LoginPage() {
   const {
     register,
     handleSubmit,
-    setValue,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({ resolver: zodResolver(schema) });
 
@@ -69,27 +61,6 @@ export default function LoginPage() {
 
       <p className="mt-4 text-center text-sm text-slate-500">Forgot your password? Ask your administrator to set a new one.</p>
 
-      {demoAccounts.length > 0 && (
-        <div className="mt-6 rounded-lg border border-dashed border-slate-300 p-3">
-          <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-400">Demo accounts</p>
-          <div className="space-y-1">
-            {demoAccounts.map((acc) => (
-              <button
-                key={acc.email}
-                type="button"
-                onClick={() => {
-                  setValue('email', acc.email);
-                  setValue('password', acc.password);
-                }}
-                className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs hover:bg-slate-50"
-              >
-                <span className="font-medium text-slate-700">{acc.role}</span>
-                <span className="text-slate-400">{acc.email}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
