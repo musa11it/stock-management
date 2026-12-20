@@ -19,6 +19,9 @@ import {
   ClipboardList,
   Wallet,
   Factory,
+  FileText,
+  PackageCheck,
+  Undo2,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -62,7 +65,10 @@ export const navGroups: NavGroup[] = [
     title: 'Purchasing',
     items: [
       { label: 'Suppliers', to: '/suppliers', icon: Truck, permission: 'suppliers.read' },
+      { label: 'Requisitions', to: '/requisitions', icon: FileText, permission: 'requisitions.read' },
       { label: 'Purchases', to: '/purchases', icon: ShoppingCart, permission: 'purchases.read' },
+      { label: 'Goods Receipts', to: '/goods-receipts', icon: PackageCheck, permission: 'goods_receipts.read' },
+      { label: 'Returns', to: '/returns', icon: Undo2, permission: 'returns.read' },
     ],
   },
   {

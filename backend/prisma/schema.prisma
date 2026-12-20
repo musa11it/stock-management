@@ -17,34 +17,44 @@ datasource db {
 // AUTH / RBAC
 // ==========================================================================
 
-enum RoleName {
-  SUPER_ADMIN
-  MANAGER
-  STAFF
-  RETAIL_USER
-}
-
+// Free text, not an enum - roles are meant to be a user-creatable "reusable collection of
+// permissions" (see UserRole/UserPermission below and authorization.service.ts), and a DB enum
+// can never grow a 5th value at runtime. The 4 built-in names (SUPER_ADMIN/MANAGER/STAFF/
+// RETAIL_USER) are just ordinary rows with isSystem: true - protected from rename/delete in
+// role.service.ts, not by the type system. See backend/src/constants/roles.ts for the handful of
+// places (seeding, tests, auth.service.ts register()) that still need to name them literally.
 model Role {
-  id          String           @id @default(uuid())
-  name        RoleName         @unique
-  description String?
-  isSystem    Boolean          @default(true)
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
-  users       User[]
-  permissions RolePermission[]
+  id                    String           @id @default(uuid())
+  name                  String           @unique
+  description           String?
+  // Built-in role (SUPER_ADMIN/MANAGER/STAFF/RETAIL_USER): cannot be renamed or deleted, since
+  // other code (auth.service.ts register(), seed.ts) looks these up by name. A custom role
+  // (isSystem: false) created via POST /roles has no such constraint.
+  isSystem              Boolean          @default(true)
+  // Set true the first time PUT /roles/:id/permissions is called for this role (see
+  // role.service.ts setRolePermissions()). Lets seed.ts tell "never edited by an admin, safe to
+  // keep syncing with the code defaults" apart from "an admin already made deliberate choices
+  // here, including removals - never touch it again" - a plain "does it have any rows" check
+  // can't tell those apart once the code's default list grows after go-live.
+  permissionsCustomized Boolean          @default(false)
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+  users                 User[]
+  additionalUsers       UserRole[]
+  permissions           RolePermission[]
 
   @@map("roles")
 }
 
 model Permission {
-  id          String           @id @default(uuid())
-  key         String           @unique // e.g. "products.read"
-  module      String // e.g. "products"
-  action      String // e.g. "read"
-  description String?
-  createdAt   DateTime         @default(now())
-  roles       RolePermission[]
+  id            String           @id @default(uuid())
+  key           String           @unique // e.g. "products.read"; "*" for the SUPER_ADMIN wildcard
+  module        String // e.g. "products"; "system" for "*"
+  action        String // e.g. "read"; "*" for the wildcard
+  description   String?
+  createdAt     DateTime         @default(now())
+  roles         RolePermission[]
+  userOverrides UserPermission[]
 
   @@index([module])
   @@map("permissions")
@@ -62,6 +72,51 @@ model RolePermission {
   @@map("role_permissions")
 }
 
+// A user's ADDITIONAL role(s), on top of their required User.roleId ("primary" role - unchanged
+// behavior for every existing user, who simply has zero rows here). Effective roles = primary
+// role + every UserRole row; see authorization.service.ts resolveAccess().
+model UserRole {
+  id        String   @id @default(uuid())
+  userId    String
+  roleId    String
+  createdAt DateTime @default(now())
+
+  user User @relation("UserAdditionalRoles", fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+enum PermissionEffect {
+  GRANT
+  DENY
+}
+
+// A direct, per-user override of ONE permission - on top of whatever their role(s) already
+// grant. GRANT adds a permission the roles don't; DENY removes one they do (even '*' - see
+// resolveAccess()). At most one row per (user, permission): re-granting/denying updates it in
+// place, and removing it entirely falls back to whatever the roles alone would say.
+model UserPermission {
+  id           String           @id @default(uuid())
+  userId       String
+  permissionId String
+  effect       PermissionEffect
+  createdById  String
+  reason       String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  user       User       @relation("UserPermissionOverrides", fields: [userId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  createdBy  User       @relation("UserPermissionOverrideCreatedBy", fields: [createdById], references: [id])
+
+  @@unique([userId, permissionId])
+  @@index([permissionId])
+  @@map("user_permissions")
+}
+
 enum UserStatus {
   ACTIVE
   INACTIVE
@@ -69,38 +124,52 @@ enum UserStatus {
 }
 
 model User {
-  id                String     @id @default(uuid())
-  firstName         String
-  lastName          String
-  email             String     @unique
-  phone             String?
-  passwordHash      String
-  roleId            String
-  status            UserStatus @default(ACTIVE)
-  managerId         String? // for staff assigned to a manager
-  lastLoginAt       DateTime?
+  id                   String     @id @default(uuid())
+  firstName            String
+  lastName             String
+  email                String     @unique
+  phone                String?
+  passwordHash         String
+  roleId               String
+  status               UserStatus @default(ACTIVE)
+  managerId            String? // for staff assigned to a manager
+  lastLoginAt          DateTime?
   passwordResetToken   String?
   passwordResetExpires DateTime?
-  createdAt         DateTime   @default(now())
-  updatedAt         DateTime   @updatedAt
+  createdAt            DateTime   @default(now())
+  updatedAt            DateTime   @updatedAt
 
-  role              Role       @relation(fields: [roleId], references: [id])
-  manager           User?      @relation("ManagerStaff", fields: [managerId], references: [id])
-  staff             User[]     @relation("ManagerStaff")
+  role    Role   @relation(fields: [roleId], references: [id])
+  manager User?  @relation("ManagerStaff", fields: [managerId], references: [id])
+  staff   User[] @relation("ManagerStaff")
 
-  purchasesCreated  Purchase[]        @relation("PurchaseCreatedBy")
-  wastagesCreated   Wastage[]         @relation("WastageCreatedBy")
-  wastagesApproved  Wastage[]         @relation("WastageApprovedBy")
-  stockMovements    StockMovement[]   @relation("StockMovementCreatedBy")
-  stockAdjustments  StockAdjustment[] @relation("StockAdjustmentCreatedBy")
-  sales             Sale[]            @relation("SaleCreatedBy")
-  salesConfirmed    Sale[]            @relation("SaleConfirmedBy")
-  ordersPlaced      Sale[]            @relation("SaleCustomer")
-  expensesCreated   Expense[]         @relation("ExpenseCreatedBy")
-  expensesReceived  Expense[]         @relation("ExpenseRecipient")
-  productionsCreated Production[]     @relation("ProductionCreatedBy")
-  auditLogs         AuditLog[]
-  notifications     Notification[]
+  purchasesCreated   Purchase[]        @relation("PurchaseCreatedBy")
+  wastagesCreated    Wastage[]         @relation("WastageCreatedBy")
+  wastagesApproved   Wastage[]         @relation("WastageApprovedBy")
+  stockMovements     StockMovement[]   @relation("StockMovementCreatedBy")
+  stockAdjustments   StockAdjustment[] @relation("StockAdjustmentCreatedBy")
+  sales              Sale[]            @relation("SaleCreatedBy")
+  salesConfirmed     Sale[]            @relation("SaleConfirmedBy")
+  ordersPlaced       Sale[]            @relation("SaleCustomer")
+  expensesCreated    Expense[]         @relation("ExpenseCreatedBy")
+  expensesReceived   Expense[]         @relation("ExpenseRecipient")
+  productionsCreated Production[]      @relation("ProductionCreatedBy")
+  auditLogs          AuditLog[]
+  notifications      Notification[]
+
+  requisitionsRequested  Requisition[]      @relation("RequisitionRequestedBy")
+  requisitionsApproved   Requisition[]      @relation("RequisitionApprovedBy")
+  goodsReceiptsReceived  GoodsReceipt[]     @relation("GoodsReceiptReceivedBy")
+  goodsReceiptsCancelled GoodsReceipt[]     @relation("GoodsReceiptCancelledBy")
+  requisitionIssues      RequisitionIssue[] @relation("RequisitionIssuedBy")
+  returnsRequested       PurchaseReturn[]   @relation("PurchaseReturnRequestedBy")
+  returnsApproved        PurchaseReturn[]   @relation("PurchaseReturnApprovedBy")
+
+  // Additional roles beyond the primary `role` above, and direct per-permission GRANT/DENY
+  // overrides - see UserRole/UserPermission and authorization.service.ts.
+  additionalRoles            UserRole[]       @relation("UserAdditionalRoles")
+  permissionOverrides        UserPermission[] @relation("UserPermissionOverrides")
+  permissionOverridesGranted UserPermission[] @relation("UserPermissionOverrideCreatedBy")
 
   @@index([roleId])
   @@index([managerId])
@@ -131,6 +200,11 @@ model Unit {
   updatedAt    DateTime  @updatedAt
   products     Product[]
 
+  // Every place this Unit is used as a *purchase* unit rather than a product's base/stock unit -
+  // see ProductPurchaseUnit and PurchaseItem.purchaseUnitId.
+  productPurchaseUnits ProductPurchaseUnit[]
+  purchaseItems        PurchaseItem[]
+
   @@map("units")
 }
 
@@ -150,45 +224,53 @@ enum ProductType {
 }
 
 model Product {
-  id              String       @id @default(uuid())
-  name            String       @unique
-  description     String?
-  categoryId      String
-  unitId          String
+  id            String       @id @default(uuid())
+  name          String       @unique
+  description   String?
+  categoryId    String
+  unitId        String
   // Nullable: a product created before this field existed simply isn't classified yet - it
   // stays fully usable everywhere (purchases, sales, recipes) and just won't appear in
   // Production's type-filtered dropdowns until someone classifies it from the product form.
-  type            ProductType?
-  minimumStock    Decimal      @default(0) @db.Decimal(14, 3)
-  maximumStock    Decimal?     @db.Decimal(14, 3)
-  costPrice       Decimal      @default(0) @db.Decimal(14, 2)
+  type          ProductType?
+  minimumStock  Decimal      @default(0) @db.Decimal(14, 3)
+  maximumStock  Decimal?     @db.Decimal(14, 3)
+  costPrice     Decimal      @default(0) @db.Decimal(14, 2)
   // Optional: most ingredients aren't sold directly, but a few (e.g. bottled drinks) are -
   // left unset (null), a product simply isn't offered for direct sale.
-  sellingPrice    Decimal?     @db.Decimal(14, 2)
-  isPerishable    Boolean      @default(false)
-  shelfLifeDays   Int?
-  isActive        Boolean      @default(true)
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
+  sellingPrice  Decimal?     @db.Decimal(14, 2)
+  isPerishable  Boolean      @default(false)
+  shelfLifeDays Int?
+  isActive      Boolean      @default(true)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
 
-  category        Category  @relation(fields: [categoryId], references: [id])
-  unit            Unit      @relation(fields: [unitId], references: [id])
+  category Category @relation(fields: [categoryId], references: [id])
+  unit     Unit     @relation(fields: [unitId], references: [id])
 
-  inventories       Inventory[]
-  inventoryBatches  InventoryBatch[]
-  stockMovements    StockMovement[]
-  purchaseItems     PurchaseItem[]
-  stockAdjustments  StockAdjustment[]
-  wastageItems      WastageItem[]
-  recipeIngredients RecipeIngredient[]
-  producedBy        Production[]         @relation("ProductionOutput")
-  usedInProduction  ProductionMaterial[] @relation("ProductionMaterialProduct")
+  inventories        Inventory[]
+  inventoryBatches   InventoryBatch[]
+  stockMovements     StockMovement[]
+  purchaseItems      PurchaseItem[]
+  stockAdjustments   StockAdjustment[]
+  wastageItems       WastageItem[]
+  recipeIngredients  RecipeIngredient[]
+  producedBy         Production[]          @relation("ProductionOutput")
+  usedInProduction   ProductionMaterial[]  @relation("ProductionMaterialProduct")
   // A Production-facing recipe attached directly to the finished product it produces (distinct
   // from Recipe.menuItemId, which attaches a recipe to a sellable menu item instead).
-  productionRecipe   Recipe?             @relation("ProductFinishedRecipe")
+  productionRecipe   Recipe?               @relation("ProductFinishedRecipe")
   // The "List for Sale" menu wrapper for this product, if one has been created - see
   // MenuItem.linkedProductId.
-  directSaleMenuItem MenuItem?           @relation("ProductDirectSaleMenuItem")
+  directSaleMenuItem MenuItem?             @relation("ProductDirectSaleMenuItem")
+  // Alternate units a supplier sells this product in (e.g. "Tray" for Eggs, "Bag" for Flour) -
+  // see ProductPurchaseUnit. Purchasing, receiving, inventory, recipes, production and sales all
+  // continue to operate in `unit` (the base/stock unit) exclusively; this list only lets a
+  // Purchase remember and convert what was actually ordered.
+  purchaseUnits      ProductPurchaseUnit[]
+  requisitionItems   RequisitionItem[]
+  returnItems        ReturnItem[]
+  GoodsReceiptItem   GoodsReceiptItem[]
 
   @@index([categoryId])
   @@index([unitId])
@@ -202,23 +284,27 @@ model Product {
 // ==========================================================================
 
 model Warehouse {
-  id          String   @id @default(uuid())
-  name        String   @unique
-  location    String?
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id        String   @id @default(uuid())
+  name      String   @unique
+  location  String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  inventories      Inventory[]
-  inventoryBatches InventoryBatch[]
-  stockMovements   StockMovement[]
-  purchases        Purchase[]
-  stockAdjustments StockAdjustment[]
-  wastages         Wastage[]
-  sales            Sale[]
-  productionsFrom  Production[] @relation("ProductionSource")
-  productionsInto  Production[] @relation("ProductionDestination")
+  inventories             Inventory[]
+  inventoryBatches        InventoryBatch[]
+  requisitionIssuesFrom   RequisitionIssue[]   @relation("RequisitionIssueFrom")
+  stockMovements          StockMovement[]
+  purchases               Purchase[]
+  stockAdjustments        StockAdjustment[]
+  wastages                Wastage[]
+  sales                   Sale[]
+  productionsFrom         Production[]         @relation("ProductionSource")
+  productionsInto         Production[]         @relation("ProductionDestination")
   productionMaterialsFrom ProductionMaterial[]
+  requisitions            Requisition[]
+  goodsReceipts           GoodsReceipt[]
+  purchaseReturns         PurchaseReturn[]
 
   @@map("warehouses")
 }
@@ -227,17 +313,17 @@ model Warehouse {
 // cost. Expiry is NOT tracked here: the same product can be received on different dates with
 // different expiry dates, so per-batch detail lives in InventoryBatch instead.
 model Inventory {
-  id             String   @id @default(uuid())
-  productId      String
-  warehouseId    String
-  quantity       Decimal  @default(0) @db.Decimal(14, 3)
-  reservedQty    Decimal  @default(0) @db.Decimal(14, 3)
-  averageCost    Decimal  @default(0) @db.Decimal(14, 4)
-  updatedAt      DateTime @updatedAt
-  createdAt      DateTime @default(now())
+  id          String   @id @default(uuid())
+  productId   String
+  warehouseId String
+  quantity    Decimal  @default(0) @db.Decimal(14, 3)
+  reservedQty Decimal  @default(0) @db.Decimal(14, 3)
+  averageCost Decimal  @default(0) @db.Decimal(14, 4)
+  updatedAt   DateTime @updatedAt
+  createdAt   DateTime @default(now())
 
-  product        Product   @relation(fields: [productId], references: [id])
-  warehouse      Warehouse @relation(fields: [warehouseId], references: [id])
+  product   Product   @relation(fields: [productId], references: [id])
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id])
 
   @@unique([productId, warehouseId])
   @@index([warehouseId])
@@ -250,20 +336,26 @@ model Inventory {
 // batch after FEFO consumption; it never goes below 0. Non-perishable products, and stock
 // received before this feature existed, simply have expiryDate = null.
 model InventoryBatch {
-  id           String    @id @default(uuid())
-  productId    String
-  warehouseId  String
-  quantity     Decimal   @db.Decimal(14, 3)
-  unitCost     Decimal   @db.Decimal(14, 4)
-  receivedDate DateTime  @default(now())
-  expiryDate   DateTime?
-  batchNumber  String?
-  createdAt    DateTime  @default(now())
+  id                 String    @id @default(uuid())
+  productId          String
+  warehouseId        String
+  quantity           Decimal   @db.Decimal(14, 3)
+  unitCost           Decimal   @db.Decimal(14, 4)
+  receivedDate       DateTime  @default(now())
+  expiryDate         DateTime?
+  batchNumber        String?
+  createdAt          DateTime  @default(now())
+  // The GRN line that brought this batch in (null for every other inflow, and for batches
+  // received before this link existed). Lets a mistaken receipt be reversed out of exactly the
+  // stock it created - see goodsReceipt.service.ts reverseGoodsReceipt() - instead of FEFO.
+  goodsReceiptItemId String?
 
-  product      Product   @relation(fields: [productId], references: [id])
-  warehouse    Warehouse @relation(fields: [warehouseId], references: [id])
+  product          Product           @relation(fields: [productId], references: [id])
+  warehouse        Warehouse         @relation(fields: [warehouseId], references: [id])
+  goodsReceiptItem GoodsReceiptItem? @relation(fields: [goodsReceiptItemId], references: [id])
 
   @@index([productId, warehouseId, quantity])
+  @@index([goodsReceiptItemId])
   @@index([expiryDate])
   @@map("inventory_batches")
 }
@@ -282,6 +374,8 @@ enum StockMovementType {
   // into finished-product stock, it doesn't create a loss or a stock-count correction.
   PRODUCTION_CONSUME
   PRODUCTION_YIELD
+  // Received goods sent back to the supplier (PurchaseReturn) - always a negative movement.
+  RETURN_TO_SUPPLIER
 }
 
 enum ReferenceType {
@@ -293,6 +387,9 @@ enum ReferenceType {
   TRANSFER
   RECIPE
   PRODUCTION
+  RETURN
+  // Stock issued/transferred to fill a requisition from inventory (see RequisitionIssue).
+  REQUISITION
 }
 
 model StockMovement {
@@ -310,9 +407,9 @@ model StockMovement {
   createdById      String
   createdAt        DateTime          @default(now())
 
-  product          Product   @relation(fields: [productId], references: [id])
-  warehouse        Warehouse @relation(fields: [warehouseId], references: [id])
-  createdBy        User      @relation("StockMovementCreatedBy", fields: [createdById], references: [id])
+  product   Product   @relation(fields: [productId], references: [id])
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id])
+  createdBy User      @relation("StockMovementCreatedBy", fields: [createdById], references: [id])
 
   @@index([productId])
   @@index([warehouseId])
@@ -338,9 +435,9 @@ model StockAdjustment {
   createdById String
   createdAt   DateTime       @default(now())
 
-  product     Product   @relation(fields: [productId], references: [id])
-  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
-  createdBy   User      @relation("StockAdjustmentCreatedBy", fields: [createdById], references: [id])
+  product   Product   @relation(fields: [productId], references: [id])
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id])
+  createdBy User      @relation("StockAdjustmentCreatedBy", fields: [createdById], references: [id])
 
   @@index([productId])
   @@index([warehouseId])
@@ -363,28 +460,28 @@ enum ProductionStatus {
 // destinationWarehouse. Stays DRAFT (no stock touched) until completed, mirroring how a
 // Purchase stays PENDING until received - reuses that same two-step shape rather than a new one.
 model Production {
-  id                      String           @id @default(uuid())
-  productionNumber        String           @unique
-  finishedProductId       String
-  plannedQuantity         Decimal          @db.Decimal(14, 3)
-  actualQuantity          Decimal?         @db.Decimal(14, 3)
-  sourceWarehouseId       String
-  destinationWarehouseId  String
-  status                  ProductionStatus @default(DRAFT)
-  unitCost                Decimal?         @db.Decimal(14, 4)
-  totalCost               Decimal?         @db.Decimal(14, 2)
-  batchNumber             String?
-  notes                   String?
-  createdById             String
-  completedAt             DateTime?
-  createdAt               DateTime         @default(now())
-  updatedAt               DateTime         @updatedAt
+  id                     String           @id @default(uuid())
+  productionNumber       String           @unique
+  finishedProductId      String
+  plannedQuantity        Decimal          @db.Decimal(14, 3)
+  actualQuantity         Decimal?         @db.Decimal(14, 3)
+  sourceWarehouseId      String
+  destinationWarehouseId String
+  status                 ProductionStatus @default(DRAFT)
+  unitCost               Decimal?         @db.Decimal(14, 4)
+  totalCost              Decimal?         @db.Decimal(14, 2)
+  batchNumber            String?
+  notes                  String?
+  createdById            String
+  completedAt            DateTime?
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
 
-  finishedProduct         Product   @relation("ProductionOutput", fields: [finishedProductId], references: [id])
-  sourceWarehouse         Warehouse @relation("ProductionSource", fields: [sourceWarehouseId], references: [id])
-  destinationWarehouse    Warehouse @relation("ProductionDestination", fields: [destinationWarehouseId], references: [id])
-  createdBy               User      @relation("ProductionCreatedBy", fields: [createdById], references: [id])
-  materials                ProductionMaterial[]
+  finishedProduct      Product              @relation("ProductionOutput", fields: [finishedProductId], references: [id])
+  sourceWarehouse      Warehouse            @relation("ProductionSource", fields: [sourceWarehouseId], references: [id])
+  destinationWarehouse Warehouse            @relation("ProductionDestination", fields: [destinationWarehouseId], references: [id])
+  createdBy            User                 @relation("ProductionCreatedBy", fields: [createdById], references: [id])
+  materials            ProductionMaterial[]
 
   @@index([finishedProductId])
   @@index([status])
@@ -393,22 +490,22 @@ model Production {
 }
 
 model ProductionMaterial {
-  id            String  @id @default(uuid())
-  productionId  String
-  productId     String
+  id           String  @id @default(uuid())
+  productionId String
+  productId    String
   // Which warehouse THIS material is actually consumed from - independent of the parent
   // Production's sourceWarehouseId, so a single run can pull Flour from Main Kitchen Store and
   // Sugar from Cold Room in one go. Nullable so an old row created before this field existed
   // simply means "use Production.sourceWarehouseId" (see production.service.ts) - never
   // backfilled or guessed at.
-  warehouseId   String?
-  quantity      Decimal @db.Decimal(14, 3)
-  unitCost      Decimal @db.Decimal(14, 4)
-  total         Decimal @db.Decimal(14, 2)
+  warehouseId  String?
+  quantity     Decimal @db.Decimal(14, 3)
+  unitCost     Decimal @db.Decimal(14, 4)
+  total        Decimal @db.Decimal(14, 2)
 
-  production    Production @relation(fields: [productionId], references: [id], onDelete: Cascade)
-  product       Product    @relation("ProductionMaterialProduct", fields: [productId], references: [id])
-  warehouse     Warehouse? @relation(fields: [warehouseId], references: [id])
+  production Production @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  product    Product    @relation("ProductionMaterialProduct", fields: [productId], references: [id])
+  warehouse  Warehouse? @relation(fields: [warehouseId], references: [id])
 
   @@index([productionId])
   @@index([productId])
@@ -421,18 +518,44 @@ model ProductionMaterial {
 // ==========================================================================
 
 model Supplier {
-  id            String     @id @default(uuid())
+  id            String           @id @default(uuid())
   name          String
   contactPerson String?
   email         String?
   phone         String?
   address       String?
-  isActive      Boolean    @default(true)
-  createdAt     DateTime   @default(now())
-  updatedAt     DateTime   @updatedAt
+  isActive      Boolean          @default(true)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
   purchases     Purchase[]
+  goodsReceipts GoodsReceipt[]
+  returns       PurchaseReturn[]
 
   @@map("suppliers")
+}
+
+// A unit a supplier sells a Product in that ISN'T its base/stock unit (Product.unitId) - e.g.
+// "Tray" for Eggs (base unit "Piece"), 1 Tray = 30 Piece. Purchasing, receiving, inventory,
+// recipes, production and sales are all completely unaffected by this: they only ever read
+// Product.unitId. This table exists solely so a Purchase can be entered in the unit the supplier
+// actually invoices in and have it converted to the base unit automatically - see
+// PurchaseItem.purchaseUnitId.
+model ProductPurchaseUnit {
+  id               String   @id @default(uuid())
+  productId        String
+  unitId           String
+  // How many of Product's base unit one of this purchase unit equals, e.g. 30 for "1 Tray = 30
+  // Piece". Always relative to the product's CURRENT base unit - editing Product.unitId later
+  // does not retroactively reinterpret this number.
+  conversionFactor Decimal  @db.Decimal(14, 4)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  unit    Unit    @relation(fields: [unitId], references: [id])
+
+  @@unique([productId, unitId])
+  @@map("product_purchase_units")
 }
 
 enum PurchaseStatus {
@@ -440,6 +563,10 @@ enum PurchaseStatus {
   PENDING
   RECEIVED
   PARTIALLY_RECEIVED
+  // Explicitly written off via closePurchase(): the outstanding quantity on one or more lines
+  // will never be delivered, and no inventory was fabricated for it. Distinct from RECEIVED
+  // (everything ordered actually arrived) and PARTIALLY_RECEIVED (still expecting more).
+  CLOSED
   CANCELLED
 }
 
@@ -461,10 +588,15 @@ model Purchase {
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
 
-  supplier       Supplier       @relation(fields: [supplierId], references: [id])
-  warehouse      Warehouse      @relation(fields: [warehouseId], references: [id])
-  createdBy      User           @relation("PurchaseCreatedBy", fields: [createdById], references: [id])
-  items          PurchaseItem[]
+  supplier  Supplier       @relation(fields: [supplierId], references: [id])
+  warehouse Warehouse      @relation(fields: [warehouseId], references: [id])
+  createdBy User           @relation("PurchaseCreatedBy", fields: [createdById], references: [id])
+  items     PurchaseItem[]
+
+  // Every GRN created against this PO (one per receivePurchase() call) and every return raised
+  // against it.
+  goodsReceipts GoodsReceipt[]
+  returns       PurchaseReturn[]
 
   @@index([supplierId])
   @@index([warehouseId])
@@ -473,25 +605,316 @@ model Purchase {
 }
 
 model PurchaseItem {
-  id             String   @id @default(uuid())
-  purchaseId     String
-  productId      String
-  quantity       Decimal  @db.Decimal(14, 3)
-  receivedQty    Decimal  @default(0) @db.Decimal(14, 3)
-  unitCost       Decimal  @db.Decimal(14, 4)
-  total          Decimal  @db.Decimal(14, 2)
+  id          String   @id @default(uuid())
+  purchaseId  String
+  productId   String
+  // Always in the product's BASE/STOCK unit (Product.unitId) - the single quantity every
+  // existing consumer of this model (receiving, inventory, batches, stock movements, reports)
+  // already reads and keeps reading unchanged, regardless of what purchase unit was used below.
+  quantity    Decimal  @db.Decimal(14, 3)
+  receivedQty Decimal  @default(0) @db.Decimal(14, 3)
+  // Always cost per BASE/STOCK unit - same reasoning as `quantity` above.
+  unitCost    Decimal  @db.Decimal(14, 4)
+  total       Decimal  @db.Decimal(14, 2)
   // Optional supplier lot label, carried onto the InventoryBatch created when this item is
   // received. Expiry is NOT entered here - it's computed at receiving time from the product's
   // shelf life, since the same purchase item can be part-received on different actual dates.
-  batchNumber    String?
-  createdAt      DateTime @default(now())
+  batchNumber String?
+  createdAt   DateTime @default(now())
 
-  purchase       Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
-  product        Product  @relation(fields: [productId], references: [id])
+  // Purchase-unit bookkeeping (e.g. "2 Tray @ 6,000/Tray" for Eggs) - all four null together
+  // when the item was entered directly in the base unit (the original, still fully supported
+  // shape). When set, `quantity`/`unitCost` above are the already-converted base-unit values;
+  // these four are only a record of what was actually ordered/invoiced, snapshotted at purchase
+  // time so a later edit to ProductPurchaseUnit.conversionFactor never rewrites this history.
+  purchaseUnitId   String?
+  purchaseQuantity Decimal? @db.Decimal(14, 3)
+  purchaseUnitCost Decimal? @db.Decimal(14, 4)
+  conversionFactor Decimal? @db.Decimal(14, 4)
+
+  // Which SINGLE requisition line this PO line fulfills, kept for backward compatibility with the
+  // simple/common case (one PO line <- one requisition item). Nullable - an ad hoc line (no
+  // requisition) or a CONSOLIDATED line (several requisition items rolled into one line, e.g. 3
+  // staff all requesting flour) leaves this null; for a consolidated line the full breakdown
+  // lives in `allocations` below instead. SetNull so deleting a requisition item never
+  // blocks/cascades into purchase history.
+  requisitionItemId String?
+  // Explicitly written off via closePurchase() - "no further delivery expected" for this line.
+  // Outstanding/remaining = quantity - receivedQty - closedQty; never counts toward inventory.
+  closedQty         Decimal @default(0) @db.Decimal(14, 3)
+  // Running total sent back to the supplier via PurchaseReturn against GRN lines for this item.
+  returnedQty       Decimal @default(0) @db.Decimal(14, 3)
+
+  purchase          Purchase                 @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  product           Product                  @relation(fields: [productId], references: [id])
+  purchaseUnit      Unit?                    @relation(fields: [purchaseUnitId], references: [id])
+  requisitionItem   RequisitionItem?         @relation(fields: [requisitionItemId], references: [id], onDelete: SetNull)
+  goodsReceiptItems GoodsReceiptItem[]
+  // Full per-requisition breakdown of this line's quantity - see PurchaseItemAllocation. Always
+  // populated when this line came from a requisition (one row when single-sourced, several when
+  // consolidated); empty for an ad hoc line.
+  allocations       PurchaseItemAllocation[]
 
   @@index([purchaseId])
   @@index([productId])
+  @@index([requisitionItemId])
   @@map("purchase_items")
+}
+
+// How much of ONE PurchaseItem's quantity is attributed to ONE RequisitionItem. Exists because a
+// single PO line can consolidate several staff members' requests for the same product (e.g. 3
+// requisitions for flour -> 1 "60kg flour" PO line) while still needing to know exactly how much
+// of that 60kg belongs to each original requisition, for purchasedQty bookkeeping and audit
+// traceability. `PurchaseItem.requisitionItemId` keeps working unchanged for the common
+// single-source case; this table is what makes the consolidated case possible without losing
+// requester traceability or duplicating PO lines.
+model PurchaseItemAllocation {
+  id                String   @id @default(uuid())
+  purchaseItemId    String
+  requisitionItemId String
+  // Portion of the parent PurchaseItem.quantity (base/stock unit) attributed to this requisition
+  // item. Sum of all allocations for a PurchaseItem never exceeds that item's own quantity.
+  quantity          Decimal  @db.Decimal(14, 3)
+  createdAt         DateTime @default(now())
+
+  purchaseItem    PurchaseItem    @relation(fields: [purchaseItemId], references: [id], onDelete: Cascade)
+  requisitionItem RequisitionItem @relation(fields: [requisitionItemId], references: [id])
+
+  @@unique([purchaseItemId, requisitionItemId])
+  @@index([requisitionItemId])
+  @@map("purchase_item_allocations")
+}
+
+// ==========================================================================
+// REQUISITIONS (staff request -> manager approval -> convert into a Purchase)
+// ==========================================================================
+
+enum RequisitionStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+  // Some, but not all, requested quantity has been placed on a Purchase (via
+  // PurchaseItem.requisitionItemId) - see requisition.service.ts recomputeRequisitionStatus().
+  PARTIALLY_PURCHASED
+  FULLY_PURCHASED
+  // Same as the two above, but at least part of the request was covered from existing stock
+  // (RequisitionItem.issuedQty) instead of only from purchase orders.
+  PARTIALLY_FULFILLED
+  FULFILLED
+  CLOSED
+  CANCELLED
+}
+
+model Requisition {
+  id                String            @id @default(uuid())
+  requisitionNumber String            @unique
+  requestedById     String
+  warehouseId       String
+  status            RequisitionStatus @default(DRAFT)
+  reason            String?
+  notes             String?
+  neededByDate      DateTime?
+  approvedById      String?
+  approvedAt        DateTime?
+  rejectedReason    String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  requestedBy User              @relation("RequisitionRequestedBy", fields: [requestedById], references: [id])
+  approvedBy  User?             @relation("RequisitionApprovedBy", fields: [approvedById], references: [id])
+  warehouse   Warehouse         @relation(fields: [warehouseId], references: [id])
+  items       RequisitionItem[]
+
+  @@index([status])
+  @@index([requestedById])
+  @@index([warehouseId])
+  @@map("requisitions")
+}
+
+model RequisitionItem {
+  id            String   @id @default(uuid())
+  requisitionId String
+  productId     String
+  // Requested quantity, always in the product's base/stock unit.
+  quantity      Decimal  @db.Decimal(14, 3)
+  // How much of `quantity` has already been placed on a Purchase - see
+  // purchase.service.ts createPurchase(). Prevents the same requisition line being purchased
+  // twice over.
+  purchasedQty  Decimal  @default(0) @db.Decimal(14, 3)
+  // How much of `quantity` was given from existing stock instead of purchased - see
+  // requisition.service.ts issueRequisitionFromStock(). Outstanding = quantity - purchasedQty - issuedQty.
+  issuedQty     Decimal  @default(0) @db.Decimal(14, 3)
+  notes         String?
+  createdAt     DateTime @default(now())
+
+  requisition         Requisition              @relation(fields: [requisitionId], references: [id], onDelete: Cascade)
+  product             Product                  @relation(fields: [productId], references: [id])
+  purchaseItems       PurchaseItem[]
+  purchaseAllocations PurchaseItemAllocation[]
+  issues              RequisitionIssue[]
+
+  @@index([requisitionId])
+  @@index([productId])
+  @@map("requisition_items")
+}
+
+// One "filled from stock" event for a requisition line. ISSUE = handed out of the requisition's
+// own warehouse (stock goes down, like consumption); TRANSFER = moved from another warehouse into
+// the requisition's warehouse. The matching StockMovement(s) carry referenceType REQUISITION.
+enum RequisitionIssueMode {
+  ISSUE
+  TRANSFER
+}
+
+model RequisitionIssue {
+  id                String               @id @default(uuid())
+  requisitionItemId String
+  fromWarehouseId   String
+  mode              RequisitionIssueMode
+  quantity          Decimal              @db.Decimal(14, 3)
+  unitCost          Decimal?             @db.Decimal(14, 4)
+  issuedById        String
+  notes             String?
+  createdAt         DateTime             @default(now())
+
+  requisitionItem RequisitionItem @relation(fields: [requisitionItemId], references: [id], onDelete: Cascade)
+  fromWarehouse   Warehouse       @relation("RequisitionIssueFrom", fields: [fromWarehouseId], references: [id])
+  issuedBy        User            @relation("RequisitionIssuedBy", fields: [issuedById], references: [id])
+
+  @@index([requisitionItemId])
+  @@map("requisition_issues")
+}
+
+// ==========================================================================
+// GOODS RECEIPT NOTES (one per receivePurchase() call - full receiving history)
+// ==========================================================================
+
+enum GrnStatus {
+  DRAFT
+  POSTED
+  CANCELLED
+}
+
+model GoodsReceipt {
+  id            String    @id @default(uuid())
+  grnNumber     String    @unique
+  purchaseId    String
+  warehouseId   String
+  supplierId    String
+  receivedById  String
+  receivedDate  DateTime  @default(now())
+  status        GrnStatus @default(POSTED)
+  notes         String?
+  // Set when every line has been fully reversed (status -> CANCELLED). A GRN is never deleted -
+  // a mistaken receipt is reversed so the stock, PO and audit history all stay consistent.
+  cancelledAt   DateTime?
+  cancelledById String?
+  cancelReason  String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  purchase    Purchase           @relation(fields: [purchaseId], references: [id])
+  warehouse   Warehouse          @relation(fields: [warehouseId], references: [id])
+  supplier    Supplier           @relation(fields: [supplierId], references: [id])
+  receivedBy  User               @relation("GoodsReceiptReceivedBy", fields: [receivedById], references: [id])
+  cancelledBy User?              @relation("GoodsReceiptCancelledBy", fields: [cancelledById], references: [id])
+  items       GoodsReceiptItem[]
+
+  @@index([purchaseId])
+  @@index([warehouseId])
+  @@index([status])
+  @@map("goods_receipts")
+}
+
+model GoodsReceiptItem {
+  id             String    @id @default(uuid())
+  goodsReceiptId String
+  purchaseItemId String
+  productId      String
+  receivedQty    Decimal   @db.Decimal(14, 3)
+  // How much of receivedQty was later reversed as received by mistake (never deleted - see
+  // goodsReceipt.service.ts reverseGoodsReceipt()). Effective received = receivedQty - reversedQty.
+  reversedQty    Decimal   @default(0) @db.Decimal(14, 3)
+  unitCost       Decimal   @db.Decimal(14, 4)
+  batchNumber    String?
+  expiryDate     DateTime?
+  createdAt      DateTime  @default(now())
+
+  goodsReceipt GoodsReceipt     @relation(fields: [goodsReceiptId], references: [id], onDelete: Cascade)
+  purchaseItem PurchaseItem     @relation(fields: [purchaseItemId], references: [id])
+  product      Product          @relation(fields: [productId], references: [id])
+  returnItems  ReturnItem[]
+  batches      InventoryBatch[]
+
+  @@index([goodsReceiptId])
+  @@index([purchaseItemId])
+  @@map("goods_receipt_items")
+}
+
+// ==========================================================================
+// PURCHASE RETURNS (received goods sent back to the supplier)
+// ==========================================================================
+
+enum PurchaseReturnStatus {
+  REQUESTED
+  APPROVED
+  COMPLETED
+  REJECTED
+}
+
+enum ReturnReason {
+  DAMAGED
+  EXPIRED
+  WRONG_ITEM
+  POOR_QUALITY
+  OTHER
+}
+
+model PurchaseReturn {
+  id            String               @id @default(uuid())
+  returnNumber  String               @unique
+  purchaseId    String
+  supplierId    String
+  warehouseId   String
+  status        PurchaseReturnStatus @default(REQUESTED)
+  requestedById String
+  approvedById  String?
+  approvedAt    DateTime?
+  completedAt   DateTime?
+  notes         String?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  purchase    Purchase     @relation(fields: [purchaseId], references: [id])
+  supplier    Supplier     @relation(fields: [supplierId], references: [id])
+  warehouse   Warehouse    @relation(fields: [warehouseId], references: [id])
+  requestedBy User         @relation("PurchaseReturnRequestedBy", fields: [requestedById], references: [id])
+  approvedBy  User?        @relation("PurchaseReturnApprovedBy", fields: [approvedById], references: [id])
+  items       ReturnItem[]
+
+  @@index([purchaseId])
+  @@index([status])
+  @@map("purchase_returns")
+}
+
+model ReturnItem {
+  id                 String       @id @default(uuid())
+  returnId           String
+  goodsReceiptItemId String
+  productId          String
+  quantity           Decimal      @db.Decimal(14, 3)
+  reason             ReturnReason
+  notes              String?
+  createdAt          DateTime     @default(now())
+
+  return           PurchaseReturn   @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  goodsReceiptItem GoodsReceiptItem @relation(fields: [goodsReceiptItemId], references: [id])
+  product          Product          @relation(fields: [productId], references: [id])
+
+  @@index([returnId])
+  @@index([goodsReceiptItemId])
+  @@map("return_items")
 }
 
 // ==========================================================================
@@ -514,22 +937,22 @@ enum WastageStatus {
 }
 
 model Wastage {
-  id           String        @id @default(uuid())
-  wastageNumber String       @unique
-  warehouseId  String
-  reason       WastageReason
-  status       WastageStatus @default(PENDING)
-  description  String?
-  createdById  String
-  approvedById String?
-  approvedAt   DateTime?
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
+  id            String        @id @default(uuid())
+  wastageNumber String        @unique
+  warehouseId   String
+  reason        WastageReason
+  status        WastageStatus @default(PENDING)
+  description   String?
+  createdById   String
+  approvedById  String?
+  approvedAt    DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
 
-  warehouse    Warehouse     @relation(fields: [warehouseId], references: [id])
-  createdBy    User          @relation("WastageCreatedBy", fields: [createdById], references: [id])
-  approvedBy   User?         @relation("WastageApprovedBy", fields: [approvedById], references: [id])
-  items        WastageItem[]
+  warehouse  Warehouse     @relation(fields: [warehouseId], references: [id])
+  createdBy  User          @relation("WastageCreatedBy", fields: [createdById], references: [id])
+  approvedBy User?         @relation("WastageApprovedBy", fields: [approvedById], references: [id])
+  items      WastageItem[]
 
   @@index([warehouseId])
   @@index([status])
@@ -537,14 +960,14 @@ model Wastage {
 }
 
 model WastageItem {
-  id         String  @id @default(uuid())
-  wastageId  String
-  productId  String
-  quantity   Decimal @db.Decimal(14, 3)
-  unitCost   Decimal @default(0) @db.Decimal(14, 4)
+  id        String  @id @default(uuid())
+  wastageId String
+  productId String
+  quantity  Decimal @db.Decimal(14, 3)
+  unitCost  Decimal @default(0) @db.Decimal(14, 4)
 
-  wastage    Wastage @relation(fields: [wastageId], references: [id], onDelete: Cascade)
-  product    Product @relation(fields: [productId], references: [id])
+  wastage Wastage @relation(fields: [wastageId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
 
   @@index([wastageId])
   @@index([productId])
@@ -556,21 +979,21 @@ model WastageItem {
 // ==========================================================================
 
 model Recipe {
-  id                 String             @id @default(uuid())
-  name               String
-  description        String?
-  menuItemId         String?            @unique
+  id                String   @id @default(uuid())
+  name              String
+  description       String?
+  menuItemId        String?  @unique
   // Optional link to the Product it produces (e.g. "Mandazi") so a Production run can load its
   // ingredient list instead of the user rebuilding it by hand every time. Independent of
   // menuItemId - a recipe can be linked to a menu item, a finished product, both, or neither
   // (an unlinked, reusable recipe), mirroring how menuItemId already works.
-  finishedProductId  String?            @unique
-  createdAt          DateTime           @default(now())
-  updatedAt          DateTime           @updatedAt
+  finishedProductId String?  @unique
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
-  menuItem           MenuItem?          @relation(fields: [menuItemId], references: [id])
-  finishedProduct    Product?           @relation("ProductFinishedRecipe", fields: [finishedProductId], references: [id])
-  ingredients        RecipeIngredient[]
+  menuItem        MenuItem?          @relation(fields: [menuItemId], references: [id])
+  finishedProduct Product?           @relation("ProductFinishedRecipe", fields: [finishedProductId], references: [id])
+  ingredients     RecipeIngredient[]
 
   @@map("recipes")
 }
@@ -581,20 +1004,20 @@ model RecipeIngredient {
   productId String
   quantity  Decimal @db.Decimal(14, 3) // quantity of product's unit per 1 unit of whatever the parent Recipe is linked to (1 menu item sold, or 1 unit of the linked finished product produced)
 
-  recipe    Recipe  @relation(fields: [recipeId], references: [id], onDelete: Cascade)
-  product   Product @relation(fields: [productId], references: [id])
+  recipe  Recipe  @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
 
   @@unique([recipeId, productId])
   @@map("recipe_ingredients")
 }
 
 model MenuItem {
-  id              String    @id @default(uuid())
+  id              String   @id @default(uuid())
   name            String
   description     String?
-  price           Decimal   @db.Decimal(14, 2)
+  price           Decimal  @db.Decimal(14, 2)
   category        String?
-  isActive        Boolean   @default(true)
+  isActive        Boolean  @default(true)
   imageUrl        String?
   // Set only for a menu item created via "List for Sale" (see menuItem.service.ts
   // ensureSellableMenuItem): marks this item as THE resale listing for that Product, so
@@ -602,13 +1025,13 @@ model MenuItem {
   // menu entry with the ingredients rebuilt from scratch. Ordinary menu items (a cooked dish with
   // its own recipe) leave this null - unrelated to Recipe.menuItemId, which is the recipe a menu
   // item consumes when sold, not the product it resells.
-  linkedProductId String?   @unique
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  linkedProductId String?  @unique
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
-  linkedProduct   Product?   @relation("ProductDirectSaleMenuItem", fields: [linkedProductId], references: [id])
-  recipe          Recipe?
-  saleItems       SaleItem[]
+  linkedProduct Product?   @relation("ProductDirectSaleMenuItem", fields: [linkedProductId], references: [id])
+  recipe        Recipe?
+  saleItems     SaleItem[]
 
   @@map("menu_items")
 }
@@ -654,11 +1077,11 @@ model Sale {
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
 
-  warehouse     Warehouse     @relation(fields: [warehouseId], references: [id])
-  createdBy     User          @relation("SaleCreatedBy", fields: [createdById], references: [id])
-  confirmedBy   User?         @relation("SaleConfirmedBy", fields: [confirmedById], references: [id])
-  customer      User?         @relation("SaleCustomer", fields: [customerId], references: [id])
-  items         SaleItem[]
+  warehouse   Warehouse  @relation(fields: [warehouseId], references: [id])
+  createdBy   User       @relation("SaleCreatedBy", fields: [createdById], references: [id])
+  confirmedBy User?      @relation("SaleConfirmedBy", fields: [confirmedById], references: [id])
+  customer    User?      @relation("SaleCustomer", fields: [customerId], references: [id])
+  items       SaleItem[]
 
   @@index([warehouseId])
   @@index([status])
@@ -675,8 +1098,8 @@ model SaleItem {
   unitPrice  Decimal @db.Decimal(14, 2)
   total      Decimal @db.Decimal(14, 2)
 
-  sale       Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
-  menuItem   MenuItem @relation(fields: [menuItemId], references: [id])
+  sale     Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id])
 
   @@index([saleId])
   @@index([menuItemId])
@@ -699,7 +1122,7 @@ model AuditLog {
   userAgent String?
   createdAt DateTime @default(now())
 
-  user      User?    @relation(fields: [userId], references: [id])
+  user User? @relation(fields: [userId], references: [id])
 
   @@index([userId])
   @@index([entity, entityId])
@@ -717,16 +1140,16 @@ enum NotificationType {
 }
 
 model Notification {
-  id        String            @id @default(uuid())
+  id        String           @id @default(uuid())
   userId    String
   type      NotificationType
   title     String
   message   String
-  isRead    Boolean           @default(false)
+  isRead    Boolean          @default(false)
   metadata  Json?
-  createdAt DateTime          @default(now())
+  createdAt DateTime         @default(now())
 
-  user      User              @relation(fields: [userId], references: [id])
+  user User @relation(fields: [userId], references: [id])
 
   @@index([userId])
   @@index([isRead])
@@ -771,8 +1194,8 @@ model Expense {
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 
-  recipientUser   User?           @relation("ExpenseRecipient", fields: [recipientUserId], references: [id])
-  createdBy       User            @relation("ExpenseCreatedBy", fields: [createdById], references: [id])
+  recipientUser User? @relation("ExpenseRecipient", fields: [recipientUserId], references: [id])
+  createdBy     User  @relation("ExpenseCreatedBy", fields: [createdById], references: [id])
 
   @@index([category])
   @@index([createdAt])

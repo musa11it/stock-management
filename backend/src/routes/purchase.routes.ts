@@ -4,6 +4,7 @@ import { authenticate } from '../middleware/auth';
 import { requirePermission } from '../middleware/authorize';
 import { validate } from '../middleware/validate';
 import {
+  closePurchaseSchema,
   createPurchaseSchema,
   listPurchasesSchema,
   receivePurchaseSchema,
@@ -19,5 +20,6 @@ router.get('/:id', requirePermission('purchases.read'), validate(idParam), purch
 router.post('/', requirePermission('purchases.create'), validate(createPurchaseSchema), purchaseController.create);
 router.patch('/:id', requirePermission('purchases.update'), validate(updatePurchaseSchema), purchaseController.update);
 router.post('/:id/receive', requirePermission('purchases.receive'), validate(receivePurchaseSchema), purchaseController.receive);
+router.post('/:id/close', requirePermission('purchases.close'), validate(closePurchaseSchema), purchaseController.close);
 
 export default router;

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useForm } from 'react-hook-form';
+import { useForm, useFieldArray } from 'react-hook-form';
 import { formResolver } from '@/lib/zodForm';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
@@ -66,6 +66,17 @@ const schema = z
     isPerishable: z.boolean(),
     // Required (and positive) only when isPerishable is checked - enforced below via .refine().
     shelfLifeDays: z.coerce.number().int().positive('Shelf life must be a positive number of days').max(3650).optional(),
+    // Optional: alternate units a supplier sells this product in, e.g. "Tray" = 30 "Piece".
+    // Purchasing/inventory/recipes/production/sales all still operate in `unitId` above only -
+    // these just let a Purchase remember and convert what was actually ordered.
+    purchaseUnits: z
+      .array(
+        z.object({
+          unitId: z.string().uuid('Select a unit'),
+          conversionFactor: z.coerce.number().positive('Must be greater than 0'),
+        }),
+      )
+      .optional(),
   })
   .refine((v) => v.maximumStock === undefined || v.maximumStock >= (v.minimumStock ?? 0), {
     message: 'Must be greater than or equal to minimum stock',
@@ -74,6 +85,14 @@ const schema = z
   .refine((v) => !v.isPerishable || v.shelfLifeDays !== undefined, {
     message: 'Shelf life (days) is required for perishable products',
     path: ['shelfLifeDays'],
+  })
+  .refine((v) => !v.purchaseUnits?.some((u) => u.unitId === v.unitId), {
+    message: "A purchase unit can't be the same as the base unit",
+    path: ['purchaseUnits'],
+  })
+  .refine((v) => !v.purchaseUnits || new Set(v.purchaseUnits.map((u) => u.unitId)).size === v.purchaseUnits.length, {
+    message: 'Duplicate purchase unit',
+    path: ['purchaseUnits'],
   });
 type FormValues = z.infer<typeof schema>;
 
@@ -344,6 +363,7 @@ function ProductFormModal({
   const {
     register,
     handleSubmit,
+    control,
     watch,
     setValue,
     formState: { errors },
@@ -361,10 +381,14 @@ function ProductFormModal({
       sellingPrice: product?.sellingPrice ? Number(product.sellingPrice) : undefined,
       isPerishable: product?.isPerishable ?? false,
       shelfLifeDays: product?.shelfLifeDays ?? undefined,
+      purchaseUnits: product?.purchaseUnits?.map((pu) => ({ unitId: pu.unitId, conversionFactor: Number(pu.conversionFactor) })) ?? [],
     },
   });
+  const { fields: purchaseUnitFields, append: appendPurchaseUnit, remove: removePurchaseUnit } = useFieldArray({ control, name: 'purchaseUnits' });
 
   const isPerishable = watch('isPerishable');
+  const baseUnitId = watch('unitId');
+  const baseUnit = units.find((u) => u.id === baseUnitId);
 
   // Inline "+ Add Category" / "+ Add Unit" - create the reference entity without leaving this
   // form, then auto-select it. Reuses the existing Category/Unit models and their existing
@@ -581,6 +605,57 @@ function ProductFormModal({
             {...register('shelfLifeDays')}
           />
         )}
+
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <div>
+              <p className="text-sm font-medium text-slate-700">Purchase units (optional)</p>
+              <p className="text-xs text-slate-500">
+                Units a supplier sells this in, e.g. "Tray" = 30 {baseUnit?.abbreviation ?? 'base unit'}. Purchases can then be entered as
+                "2 Tray" and stock still increases correctly in {baseUnit?.abbreviation ?? 'the base unit'}.
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => appendPurchaseUnit({ unitId: '', conversionFactor: 1 })}
+            >
+              <Plus className="h-3.5 w-3.5" /> Add
+            </Button>
+          </div>
+          {errors.purchaseUnits?.message && <p className="mb-2 text-xs text-red-600">{errors.purchaseUnits.message}</p>}
+          {purchaseUnitFields.length > 0 && (
+            <div className="space-y-2">
+              {purchaseUnitFields.map((field, index) => (
+                <div key={field.id} className="flex items-end gap-2 rounded-lg border border-slate-200 p-2">
+                  <Select className="flex-[2]" label={index === 0 ? 'Purchase unit' : undefined} {...register(`purchaseUnits.${index}.unitId` as const)}>
+                    <option value="">Select unit</option>
+                    {units
+                      .filter((u) => u.id !== baseUnitId)
+                      .map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} ({u.abbreviation})
+                        </option>
+                      ))}
+                  </Select>
+                  <span className="pb-2 text-sm text-slate-400">=</span>
+                  <Input
+                    className="flex-1"
+                    label={index === 0 ? `${baseUnit?.abbreviation ?? 'Base unit'} per unit` : undefined}
+                    type="number"
+                    step="0.0001"
+                    min={0}
+                    {...register(`purchaseUnits.${index}.conversionFactor` as const)}
+                  />
+                  <Button type="button" variant="ghost" size="sm" onClick={() => removePurchaseUnit(index)}>
+                    <Trash2 className="h-4 w-4 text-red-500" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </form>
     </Modal>
   );

@@ -4,16 +4,14 @@ import { AppError } from '../errors/AppError';
 import { comparePassword, hashPassword } from '../utils/password';
 import { signAccessToken, signRefreshToken, verifyRefreshToken } from '../utils/jwt';
 import { writeAuditLog } from './auditLog.service';
-import { ROLE_PERMISSIONS } from '../constants/permissions';
-import { RoleName } from '@prisma/client';
+import { resolveEffectivePermissionKeys } from './authorization.service';
 
-function permissionsForRole(roleName: RoleName): string[] {
-  if (roleName === 'SUPER_ADMIN') return ['*'];
-  return ROLE_PERMISSIONS[roleName] ?? [];
-}
-
-async function issueTokens(user: { id: string; email: string; role: { name: RoleName } }) {
-  const permissions = permissionsForRole(user.role.name);
+async function issueTokens(user: { id: string; email: string; role: { name: string } }) {
+  // The token's own `permissions` claim is now just a point-in-time convenience snapshot for the
+  // client's initial state - every subsequent request re-resolves live via authenticate()
+  // (authorization.service.ts resolveAccess()), which is what actually enforces access. Signing
+  // the same computed set in here keeps the login/register/refresh response consistent with that.
+  const permissions = await resolveEffectivePermissionKeys(user.id);
   const accessToken = signAccessToken({ sub: user.id, email: user.email, role: user.role.name, permissions });
   const refreshToken = signRefreshToken({ sub: user.id });
   return { accessToken, refreshToken, permissions };
@@ -137,5 +135,11 @@ export async function getCurrentUser(userId: string) {
     include: { role: { include: { permissions: { include: { permission: true } } } } },
   });
   if (!user) throw AppError.notFound('User not found');
-  return user;
+  // Flat, resolved list (roles + additional roles + direct GRANT/DENY) - what the frontend
+  // actually needs to gate UI correctly on every page load/refresh, not just at login. Fixes a
+  // real staleness bug: AuthContext's hydrate() previously called this endpoint but had nothing
+  // to re-derive `permissions` state from, so a permission change never took effect until the
+  // next full login.
+  const permissions = await resolveEffectivePermissionKeys(userId);
+  return { ...user, permissions };
 }

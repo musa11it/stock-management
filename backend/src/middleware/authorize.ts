@@ -3,18 +3,15 @@ import { AppError } from '../errors/AppError';
 import { PermissionKey } from '../constants/permissions';
 
 /**
- * Requires the authenticated user to hold ALL of the given permissions.
- * SUPER_ADMIN always passes (permissions array contains '*').
+ * Requires the authenticated user to hold ALL of the given permissions. `req.user.permissions`
+ * is resolved fresh per-request by the `authenticate` middleware (see authorization.service.ts
+ * resolveAccess()) - a wildcard-holding role (e.g. SUPER_ADMIN) is already expanded there into
+ * every concrete permission key, so no separate '*' bypass is needed here.
  */
 export function requirePermission(...permissions: PermissionKey[]) {
   return (req: Request, _res: Response, next: NextFunction): void => {
     if (!req.user) {
       next(AppError.unauthorized());
-      return;
-    }
-
-    if (req.user.permissions.includes('*')) {
-      next();
       return;
     }
 

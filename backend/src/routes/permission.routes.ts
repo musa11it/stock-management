@@ -6,6 +6,6 @@ import { requirePermission } from '../middleware/authorize';
 const router = Router();
 router.use(authenticate);
 
-router.get('/', requirePermission('roles.read'), roleController.listPermissions);
+router.get('/', requirePermission('permissions.read'), roleController.listPermissions);
 
 export default router;

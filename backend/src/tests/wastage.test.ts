@@ -52,7 +52,7 @@ describe('wastage approval workflow', () => {
     const wastage = await createWastage(
       { warehouseId, reason: 'SPOILED', items: [{ productId, quantity: 10 }] },
       staffId,
-      'STAFF',
+      [],
     );
     expect(wastage.status).toBe('PENDING');
 
@@ -70,7 +70,7 @@ describe('wastage approval workflow', () => {
     const wastage = await createWastage(
       { warehouseId, reason: 'DAMAGED', items: [{ productId, quantity: 5 }] },
       managerId,
-      'MANAGER',
+      ['wastage.approve'],
     );
     expect(wastage.status).toBe('APPROVED');
 
@@ -82,7 +82,7 @@ describe('wastage approval workflow', () => {
     const wastage = await createWastage(
       { warehouseId, reason: 'OTHER', items: [{ productId, quantity: 1 }] },
       staffId,
-      'STAFF',
+      [],
     );
     await reviewWastage(wastage.id, false, managerId);
     await expect(reviewWastage(wastage.id, true, managerId)).rejects.toThrow(/already been reviewed/i);

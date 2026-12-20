@@ -33,6 +33,8 @@ describe('purchase receiving updates stock atomically', () => {
       return;
     }
     await prisma.stockMovement.deleteMany({ where: { productId } });
+    await prisma.goodsReceiptItem.deleteMany({ where: { productId } });
+    await prisma.goodsReceipt.deleteMany({ where: { supplierId } });
     await prisma.purchaseItem.deleteMany({ where: { productId } });
     await prisma.purchase.deleteMany({ where: { supplierId } });
     await prisma.inventoryBatch.deleteMany({ where: { productId } });
@@ -71,6 +73,11 @@ describe('purchase receiving updates stock atomically', () => {
     // 25 received @ 900 = 22500, plus the original flat tax/discount (100 / 50) - not the full order's 36000.
     expect(updated.subtotal.toNumber()).toBe(22500);
     expect(updated.total.toNumber()).toBe(22550);
+  });
+
+  it('receiving settles Product.costPrice to the received unit cost, the same cost basis COGS/wastage/adjustments read', async () => {
+    const product = await prisma.product.findUnique({ where: { id: productId } });
+    expect(product!.costPrice.toNumber()).toBe(900);
   });
 
   it('receiving the remainder moves status to RECEIVED, stock reflects the full ordered quantity, and the total returns to the full order value', async () => {

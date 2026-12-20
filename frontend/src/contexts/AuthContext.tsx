@@ -66,7 +66,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       try {
         const me = await authService.fetchMe();
+        const permissions = me.permissions ?? [];
         setUser(me);
+        setPermissions(permissions);
+        writeSnapshot({ user: me, permissions });
         setIsLoading(false);
       } catch {
         tokenStorage.clear();

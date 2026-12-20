@@ -23,3 +23,7 @@ export const update = asyncHandler(async (req: Request, res: Response) => {
 export const receive = asyncHandler(async (req: Request, res: Response) => {
   sendSuccess(res, await purchaseService.receivePurchase(req.params.id, req.body, req.user!.sub), 'Purchase received and stock updated successfully');
 });
+
+export const close = asyncHandler(async (req: Request, res: Response) => {
+  sendSuccess(res, await purchaseService.closePurchase(req.params.id, req.body, req.user!.sub), 'Purchase closed - no further delivery expected');
+});

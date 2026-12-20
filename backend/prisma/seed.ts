@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcrypt';
 import { PERMISSIONS, ROLE_PERMISSIONS } from '../src/constants/permissions';
+import { BUILT_IN_ROLES, WILDCARD_PERMISSION } from '../src/constants/roles';
 
 const prisma = new PrismaClient();
 
@@ -21,7 +22,7 @@ async function main() {
   console.log('Seeding roles & permissions...');
 
   const roles = await Promise.all(
-    (['SUPER_ADMIN', 'MANAGER', 'STAFF', 'RETAIL_USER'] as const).map((name) =>
+    BUILT_IN_ROLES.map((name) =>
       prisma.role.upsert({
         where: { name },
         update: {},
@@ -41,27 +42,35 @@ async function main() {
       });
     }),
   );
-  const permissionByKey = new Map(permissions.map((p) => [p.key, p]));
+  // The SUPER_ADMIN wildcard - a real Permission row like any other, not a hardcoded role-name
+  // special case (see authorization.service.ts resolveAccess()). A custom role could be granted
+  // this too, from the roles admin UI, to make it a second full-access role.
+  const wildcardPermission = await prisma.permission.upsert({
+    where: { key: WILDCARD_PERMISSION },
+    update: {},
+    create: { key: WILDCARD_PERMISSION, module: 'system', action: '*', description: 'Full, unrestricted access to every permission' },
+  });
+  const permissionByKey = new Map([...permissions, wildcardPermission].map((p) => [p.key, p]));
 
-  // Full sync (not just upsert-add) so a permission removed from ROLE_PERMISSIONS in code
-  // actually gets unlinked here too, instead of lingering on the role forever.
-  for (const [roleName, keys] of Object.entries(ROLE_PERMISSIONS)) {
-    const role = roleByName.get(roleName as keyof typeof ROLE_PERMISSIONS)!;
-    const desiredIds = new Set(keys.map((key) => permissionByKey.get(key)?.id).filter((id): id is string => !!id));
+  // Keep an un-customized role's permissions in sync with the code defaults (so adding a new
+  // permission to ROLE_PERMISSIONS here and re-running seed picks it up), but the moment an
+  // admin edits a role's permissions via PUT /roles/:id/permissions, `permissionsCustomized`
+  // flips true and seed never touches that role again - including never re-adding something the
+  // admin deliberately removed. ROLE_PERMISSIONS is only the *initial* default; RolePermission
+  // rows are the live, admin-owned source of truth once a role has been customized.
+  const desiredByRole: Record<string, string[]> = {
+    ...ROLE_PERMISSIONS,
+    SUPER_ADMIN: [WILDCARD_PERMISSION],
+  };
+  for (const [roleName, keys] of Object.entries(desiredByRole)) {
+    const role = roleByName.get(roleName as (typeof BUILT_IN_ROLES)[number])!;
+    if (role.permissionsCustomized) continue;
 
-    const current = await prisma.rolePermission.findMany({ where: { roleId: role.id } });
-    const toRemove = current.filter((rp) => !desiredIds.has(rp.permissionId));
-    if (toRemove.length > 0) {
-      await prisma.rolePermission.deleteMany({ where: { id: { in: toRemove.map((rp) => rp.id) } } });
-    }
-
-    for (const permissionId of desiredIds) {
-      await prisma.rolePermission.upsert({
-        where: { roleId_permissionId: { roleId: role.id, permissionId } },
-        update: {},
-        create: { roleId: role.id, permissionId },
-      });
-    }
+    const desiredIds = keys.map((key) => permissionByKey.get(key)?.id).filter((id): id is string => !!id);
+    await prisma.rolePermission.createMany({
+      data: desiredIds.map((permissionId) => ({ roleId: role.id, permissionId })),
+      skipDuplicates: true,
+    });
   }
 
   console.log('Seeding users...');

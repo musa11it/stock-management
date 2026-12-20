@@ -27,6 +27,10 @@ const StockMovementsPage = lazy(() => import('@/pages/stock-movements/StockMovem
 const SuppliersPage = lazy(() => import('@/pages/suppliers/SuppliersPage'));
 const PurchasesPage = lazy(() => import('@/pages/purchases/PurchasesPage'));
 const PurchaseDetailPage = lazy(() => import('@/pages/purchases/PurchaseDetailPage'));
+const GoodsReceiptsPage = lazy(() => import('@/pages/purchases/GoodsReceiptsPage'));
+const RequisitionsPage = lazy(() => import('@/pages/requisitions/RequisitionsPage'));
+const RequisitionDetailPage = lazy(() => import('@/pages/requisitions/RequisitionDetailPage'));
+const ReturnsPage = lazy(() => import('@/pages/returns/ReturnsPage'));
 
 const WastagePage = lazy(() => import('@/pages/wastage/WastagePage'));
 const RecipesPage = lazy(() => import('@/pages/recipes/RecipesPage'));
@@ -102,6 +106,16 @@ function App() {
             <Route element={<PermissionRoute permission="purchases.read" />}>
               <Route path="/purchases" element={<PurchasesPage />} />
               <Route path="/purchases/:id" element={<PurchaseDetailPage />} />
+            </Route>
+            <Route element={<PermissionRoute permission="requisitions.read" />}>
+              <Route path="/requisitions" element={<RequisitionsPage />} />
+              <Route path="/requisitions/:id" element={<RequisitionDetailPage />} />
+            </Route>
+            <Route element={<PermissionRoute permission="goods_receipts.read" />}>
+              <Route path="/goods-receipts" element={<GoodsReceiptsPage />} />
+            </Route>
+            <Route element={<PermissionRoute permission="returns.read" />}>
+              <Route path="/returns" element={<ReturnsPage />} />
             </Route>
 
             <Route element={<PermissionRoute permission="wastage.read" />}>

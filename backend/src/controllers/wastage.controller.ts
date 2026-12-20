@@ -13,7 +13,7 @@ export const getOne = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const create = asyncHandler(async (req: Request, res: Response) => {
-  const result = await wastageService.createWastage(req.body, req.user!.sub, req.user!.role);
+  const result = await wastageService.createWastage(req.body, req.user!.sub, req.user!.permissions);
   sendSuccess(res, result, 'Wastage report recorded successfully', 201);
 });
 

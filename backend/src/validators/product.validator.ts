@@ -2,6 +2,18 @@ import { z } from 'zod';
 import { ProductType } from '@prisma/client';
 import { paginationQuery } from './common';
 
+// e.g. { unitId: <Tray's id>, conversionFactor: 30 } for "1 Tray = 30 Piece" - whether that Tray
+// equals the product's base unit is checked in product.service.ts, which alone knows (on update)
+// whether unitId is even changing in the same request.
+const purchaseUnitSchema = z.object({
+  unitId: z.string().uuid('Select a unit'),
+  conversionFactor: z.coerce.number().positive('Must be greater than 0'),
+});
+
+function noDuplicatePurchaseUnits(v: { purchaseUnits?: { unitId: string }[] }) {
+  return !v.purchaseUnits || new Set(v.purchaseUnits.map((u) => u.unitId)).size === v.purchaseUnits.length;
+}
+
 export const createProductSchema = z.object({
   body: z.object({
     name: z.string().min(1, 'Name is required').max(200),
@@ -19,6 +31,8 @@ export const createProductSchema = z.object({
     isPerishable: z.boolean().default(false),
     // Required (and positive) only when isPerishable is true - enforced below via .refine().
     shelfLifeDays: z.coerce.number().int().positive('Shelf life must be a positive number of days').max(3650).optional(),
+    // Optional: alternate units a supplier sells this product in, e.g. Tray = 30 Piece.
+    purchaseUnits: z.array(purchaseUnitSchema).max(20).optional(),
   })
     .refine((v) => v.maximumStock === undefined || v.maximumStock >= v.minimumStock, {
       message: 'Maximum stock must be greater than or equal to minimum stock',
@@ -27,7 +41,8 @@ export const createProductSchema = z.object({
     .refine((v) => !v.isPerishable || v.shelfLifeDays !== undefined, {
       message: 'Shelf life (days) is required for perishable products',
       path: ['shelfLifeDays'],
-    }),
+    })
+    .refine(noDuplicatePurchaseUnits, { message: 'Duplicate purchase unit', path: ['purchaseUnits'] }),
   query: z.any().optional(),
   params: z.any().optional(),
 });
@@ -49,7 +64,10 @@ export const updateProductSchema = z.object({
     // the existing record.
     shelfLifeDays: z.coerce.number().int().positive('Shelf life must be a positive number of days').max(3650).optional(),
     isActive: z.boolean().optional(),
-  }),
+    // Omit to leave existing purchase units untouched; [] clears them; otherwise replaces them
+    // entirely - see product.service.ts replacePurchaseUnits().
+    purchaseUnits: z.array(purchaseUnitSchema).max(20).optional(),
+  }).refine(noDuplicatePurchaseUnits, { message: 'Duplicate purchase unit', path: ['purchaseUnits'] }),
   query: z.any().optional(),
   params: z.object({ id: z.string().uuid() }),
 });

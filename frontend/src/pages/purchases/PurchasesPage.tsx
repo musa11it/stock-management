@@ -23,21 +23,28 @@ import { Pagination } from '@/components/ui/Pagination';
 import { purchaseCrud } from '@/services/purchase.service';
 import { productService, supplierService, warehouseService } from '@/services/catalog.service';
 import { getErrorMessage } from '@/lib/apiClient';
-import type { Purchase, PurchaseStatus } from '@/types';
+import type { Purchase, PurchaseStatus, Product } from '@/types';
 import { useProductAssignments, filterProductsForWarehouse } from '@/hooks/useProductAssignments';
 
-const statusTone: Record<PurchaseStatus, 'slate' | 'amber' | 'green' | 'blue' | 'red'> = {
+const statusTone: Record<PurchaseStatus, 'slate' | 'amber' | 'green' | 'blue' | 'red' | 'purple'> = {
   DRAFT: 'slate',
   PENDING: 'amber',
   RECEIVED: 'green',
   PARTIALLY_RECEIVED: 'blue',
+  CLOSED: 'purple',
   CANCELLED: 'red',
 };
 
 const itemSchema = z.object({
   productId: z.string().uuid('Select a product'),
+  // In the product's base/stock unit - unless purchaseUnitId is set, in which case both this and
+  // unitCost are entered in THAT purchase unit instead (e.g. "2" for "2 Tray") and converted
+  // server-side (see purchase.service.ts resolvePurchaseItems).
   quantity: z.coerce.number().positive('Must be > 0'),
   unitCost: z.coerce.number().min(0),
+  // '' (the blank "no conversion" option) means "enter directly in the base unit" - mapped to
+  // undefined before submit.
+  purchaseUnitId: z.string().optional(),
 });
 
 const schema = z.object({
@@ -68,7 +75,11 @@ export default function PurchasesPage() {
   const { data: products } = useQuery({ queryKey: ['products', 'all'], queryFn: () => productService.list({ limit: 200 }) });
 
   const createMutation = useMutation({
-    mutationFn: (values: FormValues) => purchaseCrud.create(values),
+    mutationFn: (values: FormValues) =>
+      purchaseCrud.create({
+        ...values,
+        items: values.items.map((item) => ({ ...item, purchaseUnitId: item.purchaseUnitId || undefined })),
+      }),
     onSuccess: () => {
       toast.success('Purchase created successfully');
       queryClient.invalidateQueries({ queryKey: ['purchases'] });
@@ -111,7 +122,7 @@ export default function PurchasesPage() {
             }}
           >
             <option value="">All statuses</option>
-            {(['DRAFT', 'PENDING', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CANCELLED'] as const).map((s) => (
+            {(['DRAFT', 'PENDING', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CLOSED', 'CANCELLED'] as const).map((s) => (
               <option key={s} value={s}>
                 {s.replace('_', ' ')}
               </option>
@@ -157,7 +168,7 @@ function CreatePurchaseModal({
 }: {
   suppliers: { id: string; name: string }[];
   warehouses: { id: string; name: string }[];
-  products: { id: string; name: string }[];
+  products: Product[];
   isSubmitting: boolean;
   onClose: () => void;
   onSubmit: (values: FormValues) => void;
@@ -171,7 +182,7 @@ function CreatePurchaseModal({
     formState: { errors },
   } = useForm<FormValues>({
     resolver: formResolver(schema),
-    defaultValues: { items: [{ productId: '', quantity: 1, unitCost: 0 }], tax: 0, discount: 0 },
+    defaultValues: { items: [{ productId: '', quantity: 1, unitCost: 0, purchaseUnitId: '' }], tax: 0, discount: 0 },
   });
   const { fields, append, remove } = useFieldArray({ control, name: 'items' });
   const items = watch('items');
@@ -235,7 +246,7 @@ function CreatePurchaseModal({
         <div>
           <div className="mb-2 flex items-center justify-between">
             <p className="text-sm font-medium text-slate-700">Items</p>
-            <Button type="button" size="sm" variant="outline" onClick={() => append({ productId: '', quantity: 1, unitCost: 0 })}>
+            <Button type="button" size="sm" variant="outline" onClick={() => append({ productId: '', quantity: 1, unitCost: 0, purchaseUnitId: '' })}>
               <Plus className="h-3.5 w-3.5" /> Add item
             </Button>
           </div>
@@ -244,35 +255,80 @@ function CreatePurchaseModal({
             <p className="mb-2 text-xs text-amber-600">No products are assigned to this warehouse yet.</p>
           )}
           <div className="space-y-2">
-            {fields.map((field, index) => (
-              <div key={field.id} className="flex items-end gap-2 rounded-lg border border-slate-200 p-2">
-                <Select className="flex-[2]" label={index === 0 ? 'Product' : undefined} {...register(`items.${index}.productId` as const)}>
-                  <option value="">Select product</option>
-                  {productOptions.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </Select>
-                <Input
-                  className="flex-1"
-                  label={index === 0 ? 'Quantity' : undefined}
-                  type="number"
-                  step="0.01"
-                  {...register(`items.${index}.quantity` as const)}
-                />
-                <Input
-                  className="flex-1"
-                  label={index === 0 ? 'Unit cost' : undefined}
-                  type="number"
-                  step="0.01"
-                  {...register(`items.${index}.unitCost` as const)}
-                />
-                <Button type="button" variant="ghost" size="sm" onClick={() => remove(index)} disabled={fields.length === 1}>
-                  <Trash2 className="h-4 w-4 text-red-500" />
-                </Button>
-              </div>
-            ))}
+            {fields.map((field, index) => {
+              const item = items?.[index];
+              const product = productOptions.find((p) => p.id === item?.productId);
+              const baseAbbr = product?.unit?.abbreviation ?? 'base unit';
+              const selectedPurchaseUnit = product?.purchaseUnits?.find((pu) => pu.unitId === item?.purchaseUnitId);
+              const factor = selectedPurchaseUnit ? Number(selectedPurchaseUnit.conversionFactor) : null;
+              const preview =
+                factor && factor > 0
+                  ? {
+                      baseQty: (Number(item?.quantity) || 0) * factor,
+                      baseCost: (Number(item?.unitCost) || 0) / factor,
+                    }
+                  : null;
+
+              return (
+                <div key={field.id} className="rounded-lg border border-slate-200 p-2">
+                  <div className="flex items-end gap-2">
+                    <Select
+                      className="flex-[2]"
+                      label={index === 0 ? 'Product' : undefined}
+                      {...register(`items.${index}.productId` as const)}
+                      onChange={(e) => {
+                        register(`items.${index}.productId` as const).onChange(e);
+                        setValue(`items.${index}.purchaseUnitId`, '');
+                      }}
+                    >
+                      <option value="">Select product</option>
+                      {productOptions.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </Select>
+                    {!!product?.purchaseUnits?.length && (
+                      <Select
+                        className="flex-1"
+                        label={index === 0 ? 'Purchase unit' : undefined}
+                        {...register(`items.${index}.purchaseUnitId` as const)}
+                      >
+                        <option value="">{baseAbbr} (base unit)</option>
+                        {product.purchaseUnits.map((pu) => (
+                          <option key={pu.unitId} value={pu.unitId}>
+                            {pu.unit.name} ({pu.unit.abbreviation})
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                    <Input
+                      className="flex-1"
+                      label={index === 0 ? (selectedPurchaseUnit ? `Qty (${selectedPurchaseUnit.unit.abbreviation})` : 'Quantity') : undefined}
+                      type="number"
+                      step="0.01"
+                      {...register(`items.${index}.quantity` as const)}
+                    />
+                    <Input
+                      className="flex-1"
+                      label={index === 0 ? (selectedPurchaseUnit ? `Cost / ${selectedPurchaseUnit.unit.abbreviation}` : 'Unit cost') : undefined}
+                      type="number"
+                      step="0.01"
+                      {...register(`items.${index}.unitCost` as const)}
+                    />
+                    <Button type="button" variant="ghost" size="sm" onClick={() => remove(index)} disabled={fields.length === 1}>
+                      <Trash2 className="h-4 w-4 text-red-500" />
+                    </Button>
+                  </div>
+                  {preview && (
+                    <p className="mt-1.5 text-xs text-slate-500">
+                      = {preview.baseQty.toLocaleString()} {baseAbbr} · {preview.baseCost.toLocaleString(undefined, { maximumFractionDigits: 4 })} /{' '}
+                      {baseAbbr}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
 

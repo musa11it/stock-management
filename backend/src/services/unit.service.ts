@@ -35,9 +35,19 @@ export async function updateUnit(id: string, input: { name?: string; abbreviatio
 
 export async function deleteUnit(id: string, actorId: string) {
   const existing = await getUnitById(id);
-  const productCount = await prisma.product.count({ where: { unitId: id } });
+  const [productCount, purchaseUnitConfigCount, purchaseItemCount] = await Promise.all([
+    prisma.product.count({ where: { unitId: id } }),
+    prisma.productPurchaseUnit.count({ where: { unitId: id } }),
+    prisma.purchaseItem.count({ where: { purchaseUnitId: id } }),
+  ]);
   if (productCount > 0) {
     throw AppError.conflict('Cannot delete a unit that is still used by products');
+  }
+  if (purchaseUnitConfigCount > 0) {
+    throw AppError.conflict('Cannot delete a unit that is configured as a purchase unit for one or more products');
+  }
+  if (purchaseItemCount > 0) {
+    throw AppError.conflict('Cannot delete a unit that is used on one or more purchase records');
   }
   await prisma.unit.delete({ where: { id } });
   await writeAuditLog({ userId: actorId, action: 'UNIT_DELETED', entity: 'Unit', entityId: id, oldValue: existing });

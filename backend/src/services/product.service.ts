@@ -10,7 +10,38 @@ const productInclude = {
   // Lightweight - just enough for the Products/Production pages to show "Listed for sale" vs a
   // "List for Sale" action, without a second round-trip.
   directSaleMenuItem: { select: { id: true, name: true, isActive: true } },
+  // Small (a handful of rows per product at most) and needed wherever a product can be picked
+  // for a purchase, so it's included everywhere rather than adding a second round-trip.
+  purchaseUnits: { include: { unit: true }, orderBy: { createdAt: 'asc' } },
 } satisfies Prisma.ProductInclude;
+
+export interface PurchaseUnitInput {
+  unitId: string;
+  /** How many of the product's base unit one of `unitId` equals, e.g. 30 for "1 Tray = 30 Piece". */
+  conversionFactor: number;
+}
+
+/**
+ * Replaces a product's full set of purchase-unit options (Tray, Bag, Carton, ...) to match
+ * `purchaseUnits` exactly - same delete-then-recreate shape already used for Purchase.items in
+ * purchase.service.ts. Never touches historical PurchaseItem rows, which snapshot their own
+ * conversionFactor at the time they were created.
+ */
+async function replacePurchaseUnits(tx: Prisma.TransactionClient, productId: string, baseUnitId: string, purchaseUnits: PurchaseUnitInput[]) {
+  if (purchaseUnits.some((pu) => pu.unitId === baseUnitId)) {
+    throw AppError.badRequest("A purchase unit can't be the same as the product's base unit", 'PURCHASE_UNIT_IS_BASE_UNIT');
+  }
+  if (new Set(purchaseUnits.map((pu) => pu.unitId)).size !== purchaseUnits.length) {
+    throw AppError.badRequest('Duplicate purchase unit', 'DUPLICATE_PURCHASE_UNIT');
+  }
+
+  await tx.productPurchaseUnit.deleteMany({ where: { productId } });
+  if (purchaseUnits.length > 0) {
+    await tx.productPurchaseUnit.createMany({
+      data: purchaseUnits.map((pu) => ({ productId, unitId: pu.unitId, conversionFactor: pu.conversionFactor })),
+    });
+  }
+}
 
 export async function listProducts(query: {
   page?: number;
@@ -70,9 +101,12 @@ export interface CreateProductInput {
   sellingPrice?: number;
   isPerishable?: boolean;
   shelfLifeDays?: number;
+  /** Alternate units a supplier sells this product in (e.g. Tray = 30 Piece) - see ProductPurchaseUnit. */
+  purchaseUnits?: PurchaseUnitInput[];
 }
 
 export async function createProduct(input: CreateProductInput, actorId: string) {
+  const { purchaseUnits, ...rest } = input;
   const [category, unit, existing] = await Promise.all([
     prisma.category.findUnique({ where: { id: input.categoryId } }),
     prisma.unit.findUnique({ where: { id: input.unitId } }),
@@ -91,9 +125,15 @@ export async function createProduct(input: CreateProductInput, actorId: string) 
   // Expiry is derived from shelf life at receiving time, never stored as a fixed date on the
   // product - but shelf life itself only makes sense for perishables, so a non-perishable
   // product never carries one, regardless of what was submitted.
-  const data = { ...input, shelfLifeDays: input.isPerishable ? input.shelfLifeDays ?? null : null };
+  const data = { ...rest, shelfLifeDays: input.isPerishable ? input.shelfLifeDays ?? null : null };
 
-  const product = await prisma.product.create({ data, include: productInclude });
+  const product = await prisma.$transaction(async (tx) => {
+    const created = await tx.product.create({ data });
+    if (purchaseUnits && purchaseUnits.length > 0) {
+      await replacePurchaseUnits(tx, created.id, input.unitId, purchaseUnits);
+    }
+    return tx.product.findUniqueOrThrow({ where: { id: created.id }, include: productInclude });
+  });
   await writeAuditLog({ userId: actorId, action: 'PRODUCT_CREATED', entity: 'Product', entityId: product.id, newValue: product });
   return product;
 }
@@ -111,10 +151,13 @@ export interface UpdateProductInput {
   isPerishable?: boolean;
   shelfLifeDays?: number | null;
   isActive?: boolean;
+  /** Alternate units a supplier sells this product in - omit to leave unchanged, [] to clear all. */
+  purchaseUnits?: PurchaseUnitInput[];
 }
 
 export async function updateProduct(id: string, input: UpdateProductInput, actorId: string) {
   const existing = await getProductById(id);
+  const { purchaseUnits, ...rest } = input;
 
   if (input.name && input.name !== existing.name) {
     const nameTaken = await prisma.product.findUnique({ where: { name: input.name } });
@@ -134,7 +177,16 @@ export async function updateProduct(id: string, input: UpdateProductInput, actor
     shelfLifeDays = null; // turning off (or already off) perishable clears any shelf life
   }
 
-  const product = await prisma.product.update({ where: { id }, data: { ...input, shelfLifeDays }, include: productInclude });
+  const product = await prisma.$transaction(async (tx) => {
+    await tx.product.update({ where: { id }, data: { ...rest, shelfLifeDays } });
+    // undefined = leave the existing purchase units untouched (e.g. a PATCH that only changes
+    // costPrice); an explicit array, empty or not, replaces them entirely - same optionality as
+    // Purchase.items in purchase.service.ts's updatePurchase.
+    if (purchaseUnits !== undefined) {
+      await replacePurchaseUnits(tx, id, input.unitId ?? existing.unitId, purchaseUnits);
+    }
+    return tx.product.findUniqueOrThrow({ where: { id }, include: productInclude });
+  });
   await writeAuditLog({ userId: actorId, action: 'PRODUCT_UPDATED', entity: 'Product', entityId: id, oldValue: existing, newValue: product });
   return product;
 }

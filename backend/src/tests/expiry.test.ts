@@ -50,6 +50,8 @@ describe('perishable product expiry and FEFO stock consumption', () => {
     await prisma.recipeIngredient.deleteMany({ where: { productId: { in: [perishableId, nonPerishableId] } } });
     await prisma.wastage.deleteMany({ where: { items: { some: { productId: { in: [perishableId, nonPerishableId] } } } } });
     await prisma.wastageItem.deleteMany({ where: { productId: { in: [perishableId, nonPerishableId] } } });
+    await prisma.goodsReceiptItem.deleteMany({ where: { productId: { in: [perishableId, nonPerishableId] } } });
+    await prisma.goodsReceipt.deleteMany({ where: { supplierId } });
     await prisma.purchaseItem.deleteMany({ where: { productId: { in: [perishableId, nonPerishableId] } } });
     await prisma.purchase.deleteMany({ where: { supplierId } });
     await prisma.stockMovement.deleteMany({ where: { productId: { in: [perishableId, nonPerishableId] } } });
@@ -136,7 +138,7 @@ describe('perishable product expiry and FEFO stock consumption', () => {
     const wastage = await createWastage(
       { warehouseId, reason: 'EXPIRED', items: [{ productId: perishableId, quantity: 5 }] },
       userId,
-      'MANAGER',
+      ['wastage.approve'],
     );
     expect(wastage.status).toBe('APPROVED');
 

@@ -5,6 +5,7 @@ import { resolvePagination, buildMeta } from '../utils/pagination';
 import { writeAuditLog } from './auditLog.service';
 import { applyStockMovement, assertProductWarehouseAssignment } from './inventory.service';
 import { generateDocNumber } from '../utils/docNumber';
+import { permissionSetHas } from './authorization.service';
 
 const wastageInclude = {
   warehouse: true,
@@ -25,7 +26,7 @@ export interface CreateWastageInput {
   items: WastageItemInput[];
 }
 
-/** MANAGER and SUPER_ADMIN wastage reports are auto-approved and deduct stock immediately. STAFF reports require approval. */
+/** Anyone who already holds wastage.approve has their own reports auto-approved and stock deducted immediately - reporting and approving are the same trust level for them. Everyone else's reports require a separate approval. */
 async function deductWastageStock(
   tx: Prisma.TransactionClient,
   wastageId: string,
@@ -49,8 +50,8 @@ async function deductWastageStock(
   }
 }
 
-export async function createWastage(input: CreateWastageInput, actorId: string, actorRole: string) {
-  const autoApprove = actorRole === 'SUPER_ADMIN' || actorRole === 'MANAGER';
+export async function createWastage(input: CreateWastageInput, actorId: string, actorPermissions: string[]) {
+  const autoApprove = permissionSetHas(actorPermissions, 'wastage.approve');
 
   return prisma.$transaction(async (tx) => {
     // Wastage always removes stock that's supposed to already be there.

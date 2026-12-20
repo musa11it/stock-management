@@ -69,7 +69,7 @@ describe('product-warehouse assignment enforcement', () => {
 
   it('blocks wasting a product in a warehouse it is not assigned to', async () => {
     await expect(
-      createWastage({ warehouseId: warehouseBId, reason: 'DAMAGED', items: [{ productId, quantity: 1 }] }, userId, 'MANAGER'),
+      createWastage({ warehouseId: warehouseBId, reason: 'DAMAGED', items: [{ productId, quantity: 1 }] }, userId, ['wastage.approve']),
     ).rejects.toThrow(/not assigned/i);
   });
 

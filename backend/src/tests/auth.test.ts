@@ -97,13 +97,25 @@ describe('requirePermission middleware', () => {
     expect(called).toBe(true);
   });
 
-  it('SUPER_ADMIN bypasses all permission checks via the wildcard', () => {
-    const req = { user: { sub: 'u1', email: 'a@b.com', role: 'SUPER_ADMIN', permissions: ['*'] } } as unknown as Request;
+  it('a wildcard-holding role passes any check, once expanded to concrete keys by resolveAccess() (see authorization.test.ts) - requirePermission itself does no wildcard special-casing', () => {
+    const req = {
+      user: { sub: 'u1', email: 'a@b.com', role: 'SUPER_ADMIN', permissions: ['settings.manage', 'products.read', 'users.delete'] },
+    } as unknown as Request;
     let called = false;
     const next = (err?: unknown) => {
       called = err === undefined;
     };
     requirePermission('settings.manage')(req, mockRes(), next);
     expect(called).toBe(true);
+  });
+
+  it('rejects a raw literal "*" in the permissions array - resolveAccess() never emits that token, so requirePermission checks each key literally', () => {
+    const req = { user: { sub: 'u1', email: 'a@b.com', role: 'SUPER_ADMIN', permissions: ['*'] } } as unknown as Request;
+    let err: unknown;
+    const next = (e?: unknown) => {
+      err = e;
+    };
+    requirePermission('settings.manage')(req, mockRes(), next);
+    expect((err as AppError).statusCode).toBe(403);
   });
 });

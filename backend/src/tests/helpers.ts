@@ -1,7 +1,8 @@
 import crypto from 'crypto';
-import { PrismaClient, RoleName, ProductType } from '@prisma/client';
+import { PrismaClient, ProductType } from '@prisma/client';
 import { hashPassword } from '../utils/password';
 import { getFinishedGoodsWarehouseId } from '../services/warehouse.service';
+import { BuiltInRoleName } from '../constants/roles';
 
 export const prisma = new PrismaClient();
 
@@ -13,11 +14,11 @@ export function uniqueSuffix(): string {
   return `${counter}${crypto.randomBytes(4).toString('hex')}`;
 }
 
-export async function ensureRole(name: RoleName) {
+export async function ensureRole(name: BuiltInRoleName) {
   return prisma.role.upsert({ where: { name }, update: {}, create: { name } });
 }
 
-export async function createTestUser(roleName: RoleName, emailPrefix = 'test-user') {
+export async function createTestUser(roleName: BuiltInRoleName, emailPrefix = 'test-user') {
   const role = await ensureRole(roleName);
   const suffix = uniqueSuffix();
   return prisma.user.create({

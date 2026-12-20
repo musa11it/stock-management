@@ -2,24 +2,29 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { ArrowLeft, PackageCheck } from 'lucide-react';
+import { ArrowLeft, Lock, PackageCheck, Undo2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Input } from '@/components/ui/Input';
+import { Select } from '@/components/ui/Select';
+import { Textarea } from '@/components/ui/Textarea';
 import { Modal } from '@/components/ui/Modal';
 import { PageSpinner } from '@/components/ui/Spinner';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { Can } from '@/components/common/Can';
-import { purchaseCrud, receivePurchase } from '@/services/purchase.service';
+import { purchaseCrud, receivePurchase, closePurchase } from '@/services/purchase.service';
+import { goodsReceiptCrud } from '@/services/goodsReceipt.service';
+import { returnCrud } from '@/services/return.service';
 import { getErrorMessage } from '@/lib/apiClient';
-import type { Purchase, PurchaseStatus } from '@/types';
+import type { GoodsReceiptItem, Purchase, PurchaseStatus, ReturnReason } from '@/types';
 
-const statusTone: Record<PurchaseStatus, 'slate' | 'amber' | 'green' | 'blue' | 'red'> = {
+const statusTone: Record<PurchaseStatus, 'slate' | 'amber' | 'green' | 'blue' | 'red' | 'purple'> = {
   DRAFT: 'slate',
   PENDING: 'amber',
   RECEIVED: 'green',
   PARTIALLY_RECEIVED: 'blue',
+  CLOSED: 'purple',
   CANCELLED: 'red',
 };
 
@@ -28,6 +33,8 @@ export default function PurchaseDetailPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [isReceiveOpen, setIsReceiveOpen] = useState(false);
+  const [isCloseOpen, setIsCloseOpen] = useState(false);
+  const [isReturnOpen, setIsReturnOpen] = useState(false);
 
   const { data: purchase, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['purchases', id],
@@ -35,16 +42,44 @@ export default function PurchaseDetailPage() {
     enabled: !!id,
   });
 
+  const { data: goodsReceipts } = useQuery({
+    queryKey: ['goods-receipts', { purchaseId: id }],
+    queryFn: () => goodsReceiptCrud.list({ purchaseId: id, limit: 50 }),
+    enabled: !!id,
+  });
+
+  const { data: returns } = useQuery({
+    queryKey: ['returns', { purchaseId: id }],
+    queryFn: () => returnCrud.list({ purchaseId: id, limit: 50 }),
+    enabled: !!id,
+  });
+
+  const invalidateAfterStockChange = () => {
+    queryClient.invalidateQueries({ queryKey: ['purchases'] });
+    queryClient.invalidateQueries({ queryKey: ['goods-receipts'] });
+    queryClient.invalidateQueries({ queryKey: ['returns'] });
+    queryClient.invalidateQueries({ queryKey: ['inventory'] });
+    queryClient.invalidateQueries({ queryKey: ['stock-movements'] });
+    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+  };
+
   const receiveMutation = useMutation({
     mutationFn: (items: { productId: string; receivedQty: number }[]) => receivePurchase(id!, items),
     onSuccess: (updated) => {
       const fullyReceived = updated.status === 'RECEIVED';
       toast.success(fullyReceived ? 'Purchase fully received and stock updated' : 'Partial delivery recorded and stock updated');
-      queryClient.invalidateQueries({ queryKey: ['purchases'] });
-      queryClient.invalidateQueries({ queryKey: ['inventory'] });
-      queryClient.invalidateQueries({ queryKey: ['stock-movements'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      invalidateAfterStockChange();
       setIsReceiveOpen(false);
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const closeMutation = useMutation({
+    mutationFn: (notes: string) => closePurchase(id!, { notes: notes || undefined }),
+    onSuccess: () => {
+      toast.success('Remaining quantity closed - no further delivery expected');
+      invalidateAfterStockChange();
+      setIsCloseOpen(false);
     },
     onError: (err) => toast.error(getErrorMessage(err)),
   });
@@ -53,6 +88,15 @@ export default function PurchaseDetailPage() {
   if (isError || !purchase) return <ErrorState message={getErrorMessage(error)} onRetry={refetch} />;
 
   const canReceive = purchase.status === 'PENDING' || purchase.status === 'PARTIALLY_RECEIVED';
+  const hasOutstanding = purchase.items.some(
+    (item) => Number(item.quantity) - Number(item.receivedQty) - Number(item.closedQty) > 0,
+  );
+  const canClose = (purchase.status === 'PENDING' || purchase.status === 'PARTIALLY_RECEIVED') && hasOutstanding;
+  // Deleted (mis-received, reversed) quantity is no longer here to send back to the supplier.
+  const returnableItems = (goodsReceipts?.data ?? [])
+    .filter((grn) => grn.status === 'POSTED')
+    .flatMap((grn) => grn.items)
+    .filter((item) => Number(item.receivedQty) > Number(item.reversedQty));
 
   return (
     <div>
@@ -70,13 +114,29 @@ export default function PurchaseDetailPage() {
             {purchase.supplier.name} · {new Date(purchase.purchaseDate).toLocaleDateString()}
           </p>
         </div>
-        {canReceive && (
-          <Can permission="purchases.receive">
-            <Button onClick={() => setIsReceiveOpen(true)}>
-              <PackageCheck className="h-4 w-4" /> Receive Stock
-            </Button>
-          </Can>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {returnableItems.length > 0 && (
+            <Can permission="returns.create">
+              <Button variant="outline" onClick={() => setIsReturnOpen(true)}>
+                <Undo2 className="h-4 w-4" /> Return Items
+              </Button>
+            </Can>
+          )}
+          {canClose && (
+            <Can permission="purchases.close">
+              <Button variant="outline" onClick={() => setIsCloseOpen(true)}>
+                <Lock className="h-4 w-4" /> Close Remaining
+              </Button>
+            </Can>
+          )}
+          {canReceive && (
+            <Can permission="purchases.receive">
+              <Button onClick={() => setIsReceiveOpen(true)}>
+                <PackageCheck className="h-4 w-4" /> Receive Stock
+              </Button>
+            </Can>
+          )}
+        </div>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
@@ -91,18 +151,34 @@ export default function PurchaseDetailPage() {
                   <th className="px-5 py-2.5 font-medium">Product</th>
                   <th className="px-5 py-2.5 font-medium">Ordered</th>
                   <th className="px-5 py-2.5 font-medium">Received</th>
+                  <th className="px-5 py-2.5 font-medium">Remaining</th>
+                  <th className="px-5 py-2.5 font-medium">Returned</th>
                   <th className="px-5 py-2.5 font-medium">Unit cost</th>
                   <th className="px-5 py-2.5 font-medium">Value received</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {purchase.items.map((item) => {
-                  const short = Number(item.receivedQty) > 0 && Number(item.receivedQty) < Number(item.quantity) && purchase.status !== 'PENDING';
+                  const remaining = Number(item.quantity) - Number(item.receivedQty) - Number(item.closedQty);
+                  const short = Number(item.receivedQty) > 0 && remaining > 0 && purchase.status !== 'PENDING';
                   return (
                     <tr key={item.id}>
                       <td className="px-5 py-3 font-medium text-slate-900">{item.product.name}</td>
                       <td className="px-5 py-3">
                         {Number(item.quantity)} {item.product.unit.abbreviation}
+                        {item.purchaseUnitId && item.purchaseUnit && (
+                          <p className="text-xs text-slate-400">
+                            ordered as {Number(item.purchaseQuantity)} {item.purchaseUnit.abbreviation}
+                          </p>
+                        )}
+                        {item.allocations.length > 0 && (
+                          <p className="text-xs text-slate-400">
+                            from{' '}
+                            {item.allocations.length === 1
+                              ? `${item.allocations[0].requisitionItem.requisition.requisitionNumber} (${item.allocations[0].requisitionItem.requisition.requestedBy.firstName})`
+                              : `${item.allocations.length} requisitions (${new Set(item.allocations.map((a) => a.requisitionItem.requisition.requestedBy.id)).size} requesters)`}
+                          </p>
+                        )}
                       </td>
                       <td className="px-5 py-3">
                         <Badge tone={Number(item.receivedQty) >= Number(item.quantity) ? 'green' : Number(item.receivedQty) > 0 ? 'blue' : 'slate'}>
@@ -114,7 +190,32 @@ export default function PurchaseDetailPage() {
                           </span>
                         )}
                       </td>
-                      <td className="px-5 py-3">{Number(item.unitCost).toLocaleString()}</td>
+                      <td className="px-5 py-3 text-slate-600">
+                        {remaining > 0 ? (
+                          `${remaining} ${item.product.unit.abbreviation}`
+                        ) : Number(item.closedQty) > 0 ? (
+                          <Badge tone="purple">Closed {Number(item.closedQty)}</Badge>
+                        ) : (
+                          '-'
+                        )}
+                      </td>
+                      <td className="px-5 py-3 text-slate-600">
+                        {Number(item.returnedQty) > 0 ? (
+                          <Badge tone="red">
+                            {Number(item.returnedQty)} {item.product.unit.abbreviation}
+                          </Badge>
+                        ) : (
+                          '-'
+                        )}
+                      </td>
+                      <td className="px-5 py-3">
+                        {Number(item.unitCost).toLocaleString()}
+                        {item.purchaseUnitId && item.purchaseUnit && (
+                          <p className="text-xs text-slate-400">
+                            {Number(item.purchaseUnitCost).toLocaleString()} / {item.purchaseUnit.abbreviation}
+                          </p>
+                        )}
+                      </td>
                       <td className="px-5 py-3">{(Number(item.receivedQty) * Number(item.unitCost)).toLocaleString()}</td>
                     </tr>
                   );
@@ -172,12 +273,104 @@ export default function PurchaseDetailPage() {
         </Card>
       </div>
 
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Receiving History</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            {!goodsReceipts || goodsReceipts.data.length === 0 ? (
+              <p className="px-5 py-4 text-sm text-slate-500">No deliveries recorded yet.</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {goodsReceipts.data.map((grn) => (
+                  <div key={grn.id} className="px-5 py-3 text-sm">
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium text-slate-900">
+                        {grn.grnNumber}
+                        {grn.status === 'CANCELLED' && (
+                          <Badge tone="red" className="ml-2">
+                            DELETED
+                          </Badge>
+                        )}
+                      </span>
+                      <span className="text-xs text-slate-500">{new Date(grn.receivedDate).toLocaleString()}</span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Received by {grn.receivedBy.firstName} {grn.receivedBy.lastName}
+                    </p>
+                    <ul className="mt-1.5 space-y-0.5 text-xs text-slate-600">
+                      {grn.items.map((item) => (
+                        <li key={item.id}>
+                          {item.product.name}: {Number(item.receivedQty)} {item.product.unit.abbreviation}
+                          {Number(item.reversedQty) > 0 && <span className="text-red-600"> (deleted {Number(item.reversedQty)})</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Returns</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            {!returns || returns.data.length === 0 ? (
+              <p className="px-5 py-4 text-sm text-slate-500">No returns raised for this purchase.</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {returns.data.map((ret) => (
+                  <div key={ret.id} className="px-5 py-3 text-sm">
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium text-slate-900">{ret.returnNumber}</span>
+                      <Badge tone={ret.status === 'COMPLETED' ? 'green' : ret.status === 'REJECTED' ? 'red' : 'amber'}>{ret.status}</Badge>
+                    </div>
+                    <ul className="mt-1.5 space-y-0.5 text-xs text-slate-600">
+                      {ret.items.map((item) => (
+                        <li key={item.id}>
+                          {item.product.name}: {Number(item.quantity)} {item.product.unit.abbreviation} ({item.reason.replace('_', ' ')})
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
       {isReceiveOpen && (
         <ReceiveModal
           purchase={purchase}
           isSubmitting={receiveMutation.isPending}
           onClose={() => setIsReceiveOpen(false)}
           onSubmit={(items) => receiveMutation.mutate(items)}
+        />
+      )}
+
+      {isCloseOpen && (
+        <CloseRemainingModal
+          purchase={purchase}
+          isSubmitting={closeMutation.isPending}
+          onClose={() => setIsCloseOpen(false)}
+          onSubmit={(notes) => closeMutation.mutate(notes)}
+        />
+      )}
+
+      {isReturnOpen && (
+        <CreateReturnModal
+          purchaseId={purchase.id}
+          items={returnableItems}
+          onClose={() => setIsReturnOpen(false)}
+          onDone={() => {
+            setIsReturnOpen(false);
+            invalidateAfterStockChange();
+          }}
         />
       )}
     </div>
@@ -303,6 +496,166 @@ function ReceiveModal({
           </tbody>
         </table>
       </div>
+    </Modal>
+  );
+}
+
+function CloseRemainingModal({
+  purchase,
+  isSubmitting,
+  onClose,
+  onSubmit,
+}: {
+  purchase: Purchase;
+  isSubmitting: boolean;
+  onClose: () => void;
+  onSubmit: (notes: string) => void;
+}) {
+  const [notes, setNotes] = useState('');
+  const outstanding = purchase.items.filter((item) => Number(item.quantity) - Number(item.receivedQty) - Number(item.closedQty) > 0);
+
+  return (
+    <Modal
+      isOpen
+      onClose={onClose}
+      title="Close remaining quantity"
+      size="md"
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="danger" onClick={() => onSubmit(notes)} isLoading={isSubmitting}>
+            Close remaining
+          </Button>
+        </>
+      }
+    >
+      <p className="mb-3 text-sm text-slate-500">
+        Marks the outstanding quantity below as "no further delivery expected". This does <strong>not</strong> add any stock - it just stops these
+        lines from counting as outstanding.
+      </p>
+      <ul className="mb-3 space-y-1 rounded-lg border border-slate-200 p-3 text-sm">
+        {outstanding.map((item) => (
+          <li key={item.id} className="flex justify-between text-slate-700">
+            <span>{item.product.name}</span>
+            <span>
+              {Number(item.quantity) - Number(item.receivedQty) - Number(item.closedQty)} {item.product.unit.abbreviation} outstanding
+            </span>
+          </li>
+        ))}
+      </ul>
+      <Textarea label="Notes (optional)" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
+    </Modal>
+  );
+}
+
+const returnReasons: ReturnReason[] = ['DAMAGED', 'EXPIRED', 'WRONG_ITEM', 'POOR_QUALITY', 'OTHER'];
+
+function CreateReturnModal({
+  purchaseId,
+  items,
+  onClose,
+  onDone,
+}: {
+  purchaseId: string;
+  items: GoodsReceiptItem[];
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [lines, setLines] = useState<Record<string, { quantity: string; reason: ReturnReason; notes: string }>>({});
+  const [notes, setNotes] = useState('');
+
+  const returnMutation = useMutation({
+    mutationFn: () =>
+      returnCrud.create({
+        purchaseId,
+        notes: notes || undefined,
+        items: Object.entries(lines)
+          .filter(([, line]) => Number(line.quantity) > 0)
+          .map(([goodsReceiptItemId, line]) => ({
+            goodsReceiptItemId,
+            quantity: Number(line.quantity),
+            reason: line.reason,
+            notes: line.notes || undefined,
+          })),
+      }),
+    onSuccess: () => {
+      toast.success('Return requested');
+      onDone();
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const handleSubmit = () => {
+    const active = Object.values(lines).filter((l) => Number(l.quantity) > 0);
+    if (active.length === 0) {
+      toast.error('Enter a quantity for at least one item');
+      return;
+    }
+    returnMutation.mutate();
+  };
+
+  return (
+    <Modal
+      isOpen
+      onClose={onClose}
+      title="Return items to supplier"
+      size="lg"
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={handleSubmit} isLoading={returnMutation.isPending}>
+            Submit return
+          </Button>
+        </>
+      }
+    >
+      <p className="mb-3 text-sm text-slate-500">
+        Select the delivered quantity to send back per item. Approving a return decreases inventory and is recorded against the original delivery.
+      </p>
+      <div className="space-y-2">
+        {items.map((item) => {
+          const line = lines[item.id] ?? { quantity: '', reason: 'DAMAGED' as ReturnReason, notes: '' };
+          return (
+            <div key={item.id} className="rounded-lg border border-slate-200 p-2">
+              <div className="flex items-end gap-2">
+                <div className="flex-[2] text-sm">
+                  <p className="font-medium text-slate-900">{item.product.name}</p>
+                  <p className="text-xs text-slate-500">
+                    Delivered {Number(item.receivedQty) - Number(item.reversedQty)} {item.product.unit.abbreviation}
+                  </p>
+                </div>
+                <Input
+                  className="flex-1"
+                  label="Quantity"
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  max={Number(item.receivedQty) - Number(item.reversedQty)}
+                  value={line.quantity}
+                  onChange={(e) => setLines((prev) => ({ ...prev, [item.id]: { ...line, quantity: e.target.value } }))}
+                />
+                <Select
+                  className="flex-1"
+                  label="Reason"
+                  value={line.reason}
+                  onChange={(e) => setLines((prev) => ({ ...prev, [item.id]: { ...line, reason: e.target.value as ReturnReason } }))}
+                >
+                  {returnReasons.map((r) => (
+                    <option key={r} value={r}>
+                      {r.replace('_', ' ')}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <Textarea label="Notes (optional)" rows={2} className="mt-3" value={notes} onChange={(e) => setNotes(e.target.value)} />
     </Modal>
   );
 }

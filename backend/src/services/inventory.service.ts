@@ -42,6 +42,48 @@ export async function assertProductWarehouseAssignment(
   );
 }
 
+export interface UsableStock {
+  productId: string;
+  warehouseId: string;
+  warehouseName: string;
+  /** On hand (Inventory.quantity). */
+  quantity: Prisma.Decimal;
+  /** Part of `quantity` sitting in already-expired batches - never handed out. */
+  expired: Prisma.Decimal;
+  /** What can actually be given out right now: quantity - expired. */
+  usable: Prisma.Decimal;
+}
+
+/** Per product and warehouse: how much non-expired stock is on hand (active warehouses only, only where there is some). */
+export async function getUsableStock(client: TxClient | typeof prisma, productIds: string[]): Promise<UsableStock[]> {
+  if (productIds.length === 0) return [];
+  const now = new Date();
+  const [inventories, expiredBatches] = await Promise.all([
+    client.inventory.findMany({
+      where: { productId: { in: productIds }, quantity: { gt: 0 }, warehouse: { isActive: true } },
+      include: { warehouse: { select: { name: true } } },
+    }),
+    client.inventoryBatch.groupBy({
+      by: ['productId', 'warehouseId'],
+      where: { productId: { in: productIds }, quantity: { gt: 0 }, expiryDate: { lt: now } },
+      _sum: { quantity: true },
+    }),
+  ]);
+  const zero = new Prisma.Decimal(0);
+  return inventories.map((inv) => {
+    const expiredRow = expiredBatches.find((b) => b.productId === inv.productId && b.warehouseId === inv.warehouseId);
+    const expired = Prisma.Decimal.min(expiredRow?._sum.quantity ?? zero, inv.quantity);
+    return {
+      productId: inv.productId,
+      warehouseId: inv.warehouseId,
+      warehouseName: inv.warehouse.name,
+      quantity: inv.quantity,
+      expired,
+      usable: Prisma.Decimal.max(inv.quantity.sub(expired), zero),
+    };
+  });
+}
+
 /** How far out an active batch's expiry counts as "near expiry" for warnings/filters. */
 const NEAR_EXPIRY_DAYS = 7;
 
@@ -72,6 +114,8 @@ export interface ApplyStockMovementInput {
   batchNumber?: string;
   /** Inflow only: replicate these exact batches instead of one lump batch, so a TRANSFER_IN preserves the expiry dates of the TRANSFER_OUT batches it came from. */
   batchesIn?: ConsumedBatch[];
+  /** Outflow only: take the whole quantity from this one batch instead of FEFO (reversing a mistaken GRN out of exactly the stock it created). */
+  fromBatchId?: string;
 }
 
 /**
@@ -139,6 +183,7 @@ export async function applyStockMovement(tx: TxClient, input: ApplyStockMovement
     expiryDate,
     batchNumber,
     batchesIn,
+    fromBatchId,
   } = input;
 
   if (signedQuantity === 0) {
@@ -167,8 +212,17 @@ export async function applyStockMovement(tx: TxClient, input: ApplyStockMovement
   }
 
   let consumedBatches: ConsumedBatch[] | undefined;
+  let createdBatchId: string | undefined;
 
-  if (signedQuantity < 0) {
+  if (signedQuantity < 0 && fromBatchId) {
+    const requested = new Prisma.Decimal(-signedQuantity);
+    const batch = await tx.inventoryBatch.findUnique({ where: { id: fromBatchId } });
+    if (!batch || batch.productId !== productId || batch.warehouseId !== warehouseId || batch.quantity.lessThan(requested)) {
+      throw AppError.conflict('That batch no longer holds enough stock for this movement', 'BATCH_INSUFFICIENT');
+    }
+    await tx.inventoryBatch.update({ where: { id: batch.id }, data: { quantity: batch.quantity.sub(requested) } });
+    consumedBatches = [{ quantity: requested, unitCost: batch.unitCost, expiryDate: batch.expiryDate, batchNumber: batch.batchNumber }];
+  } else if (signedQuantity < 0) {
     consumedBatches = await consumeBatchesFefo(tx, {
       productId,
       warehouseId,
@@ -187,7 +241,7 @@ export async function applyStockMovement(tx: TxClient, input: ApplyStockMovement
       })),
     });
   } else {
-    await tx.inventoryBatch.create({
+    const batch = await tx.inventoryBatch.create({
       data: {
         productId,
         warehouseId,
@@ -197,6 +251,7 @@ export async function applyStockMovement(tx: TxClient, input: ApplyStockMovement
         batchNumber: batchNumber ?? undefined,
       },
     });
+    createdBatchId = batch.id;
   }
 
   let newAverageCost = inventory.averageCost;
@@ -208,6 +263,12 @@ export async function applyStockMovement(tx: TxClient, input: ApplyStockMovement
     const incomingValue = new Prisma.Decimal(signedQuantity).mul(unitCost);
     const totalQty = previousQuantity.add(signedQuantity);
     newAverageCost = totalQty.greaterThan(0) ? existingValue.add(incomingValue).div(totalQty) : new Prisma.Decimal(unitCost);
+  }
+  // A negative PURCHASE is a reversed (mistaken) receipt: take its value back out of the blend,
+  // so the average is what it would have been had the receipt never been posted.
+  if (signedQuantity < 0 && unitCost !== undefined && type === 'PURCHASE' && newQuantityDecimal.greaterThan(0)) {
+    const remainingValue = previousQuantity.mul(inventory.averageCost).sub(new Prisma.Decimal(-signedQuantity).mul(unitCost));
+    newAverageCost = Prisma.Decimal.max(remainingValue.div(newQuantityDecimal), 0);
   }
 
   const updatedInventory = await tx.inventory.update({
@@ -234,7 +295,7 @@ export async function applyStockMovement(tx: TxClient, input: ApplyStockMovement
     },
   });
 
-  return { inventory: updatedInventory, movement, consumedBatches };
+  return { inventory: updatedInventory, movement, consumedBatches, createdBatchId };
 }
 
 export interface ExpiryInfo {

@@ -1,10 +1,17 @@
-export type RoleName = 'SUPER_ADMIN' | 'MANAGER' | 'STAFF' | 'RETAIL_USER';
+/** The 4 seeded starting roles - not an exhaustive list anymore (an admin can create custom roles), kept as a convenience type for UI that wants to special-case them. */
+export type BuiltInRoleName = 'SUPER_ADMIN' | 'MANAGER' | 'STAFF' | 'RETAIL_USER';
+/** Role names are free text now (see Role.isSystem) - this stays `string`, not a closed union. */
+export type RoleName = string;
 export type UserStatus = 'ACTIVE' | 'INACTIVE' | 'SUSPENDED';
+export type PermissionEffect = 'GRANT' | 'DENY';
 
 export interface Role {
   id: string;
   name: RoleName;
   description?: string | null;
+  isSystem: boolean;
+  /** Once true, this role's permissions were deliberately edited by an admin and the server never auto-syncs it with code defaults again. */
+  permissionsCustomized?: boolean;
 }
 
 export interface User {
@@ -47,6 +54,15 @@ export interface Warehouse {
 
 export type ProductType = 'RAW_MATERIAL' | 'FINISHED_PRODUCT' | 'DIRECT_SALE' | 'PACKAGING';
 
+/** A unit a supplier sells a Product in that isn't its base/stock unit - e.g. "Tray" for Eggs (base unit "Piece"), 1 Tray = 30 Piece. */
+export interface ProductPurchaseUnit {
+  id: string;
+  productId: string;
+  unitId: string;
+  conversionFactor: string;
+  unit: Unit;
+}
+
 export interface Product {
   id: string;
   name: string;
@@ -66,6 +82,8 @@ export interface Product {
   isActive: boolean;
   /** The "List for Sale" menu wrapper for this product, if one has been created - see MenuPage/ProductionPage. */
   directSaleMenuItem?: { id: string; name: string; isActive: boolean } | null;
+  /** Alternate units a supplier sells this product in (e.g. Tray = 30 Piece) - see purchase creation. */
+  purchaseUnits?: ProductPurchaseUnit[];
   inventories?: Inventory[];
 }
 
@@ -111,15 +129,51 @@ export interface Supplier {
   isActive: boolean;
 }
 
-export type PurchaseStatus = 'DRAFT' | 'PENDING' | 'RECEIVED' | 'PARTIALLY_RECEIVED' | 'CANCELLED';
+export type PurchaseStatus = 'DRAFT' | 'PENDING' | 'RECEIVED' | 'PARTIALLY_RECEIVED' | 'CLOSED' | 'CANCELLED';
+
+/** A PurchaseItem's link back to one requisition line it (fully or partially) fulfills. */
+export interface RequisitionItemTrace {
+  id: string;
+  requisition: { id: string; requisitionNumber: string; requestedBy: { id: string; firstName: string; lastName: string } };
+}
+
+/**
+ * How much of ONE PurchaseItem's quantity is attributed to ONE requisition item - what makes a
+ * "consolidated" PO line (several staff members' requests for the same product rolled into one
+ * line) still traceable back to each requester. See PurchaseItem.allocations below.
+ */
+export interface PurchaseItemAllocation {
+  id: string;
+  purchaseItemId: string;
+  requisitionItemId: string;
+  quantity: string;
+  requisitionItem: RequisitionItemTrace;
+}
 
 export interface PurchaseItem {
   id: string;
   productId: string;
+  /** Always in the product's base/stock unit, regardless of what purchase unit was used - see purchaseUnitId/purchaseQuantity below. */
   quantity: string;
   receivedQty: string;
+  /** Always cost per base/stock unit - same as quantity. */
   unitCost: string;
   total: string;
+  /** Set together when this item was ordered in a purchase unit other than the base unit (e.g. "2 Tray"); null together otherwise. */
+  purchaseUnitId?: string | null;
+  purchaseQuantity?: string | null;
+  purchaseUnitCost?: string | null;
+  conversionFactor?: string | null;
+  purchaseUnit?: Unit | null;
+  /** Set only when this line has exactly ONE requisition source - see `allocations` for the general (single or consolidated) case. */
+  requisitionItemId?: string | null;
+  requisitionItem?: RequisitionItemTrace | null;
+  /** Full per-requester breakdown of this line - one entry when single-sourced, several when consolidated. Empty for an ad hoc line. */
+  allocations: PurchaseItemAllocation[];
+  /** Explicitly written off via "Close remaining" - never counted as inventory. */
+  closedQty: string;
+  /** Running total sent back to the supplier via a PurchaseReturn. */
+  returnedQty: string;
   product: Product;
 }
 
@@ -141,6 +195,157 @@ export interface Purchase {
   warehouse: Warehouse;
   createdBy: { id: string; firstName: string; lastName: string };
   items: PurchaseItem[];
+}
+
+export type RequisitionStatus =
+  | 'DRAFT'
+  | 'SUBMITTED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'PARTIALLY_PURCHASED'
+  | 'FULLY_PURCHASED'
+  | 'PARTIALLY_FULFILLED'
+  | 'FULFILLED'
+  | 'CLOSED'
+  | 'CANCELLED';
+
+export interface RequisitionItem {
+  id: string;
+  requisitionId: string;
+  productId: string;
+  quantity: string;
+  /** How much of `quantity` has already been placed on a purchase order. */
+  purchasedQty: string;
+  /** How much of `quantity` was given from existing stock instead. Outstanding = quantity - purchasedQty - issuedQty. */
+  issuedQty: string;
+  notes?: string | null;
+  product: Product;
+  issues?: RequisitionIssue[];
+}
+
+/** One "filled from stock" event: ISSUE = handed out of the requisition's own warehouse, TRANSFER = moved in from another warehouse. */
+export interface RequisitionIssue {
+  id: string;
+  requisitionItemId: string;
+  fromWarehouseId: string;
+  mode: 'ISSUE' | 'TRANSFER';
+  quantity: string;
+  notes?: string | null;
+  createdAt: string;
+  fromWarehouse: { id: string; name: string };
+  issuedBy: { id: string; firstName: string; lastName: string };
+}
+
+/** Non-expired stock on hand for a product in one warehouse (GET /requisitions/stock-availability). */
+export interface StockAvailability {
+  productId: string;
+  warehouseId: string;
+  warehouseName: string;
+  quantity: string;
+  expired: string;
+  usable: string;
+}
+
+export interface Requisition {
+  id: string;
+  requisitionNumber: string;
+  requestedById: string;
+  warehouseId: string;
+  status: RequisitionStatus;
+  reason?: string | null;
+  notes?: string | null;
+  neededByDate?: string | null;
+  approvedById?: string | null;
+  approvedAt?: string | null;
+  rejectedReason?: string | null;
+  createdAt: string;
+  requestedBy: { id: string; firstName: string; lastName: string };
+  approvedBy?: { id: string; firstName: string; lastName: string } | null;
+  warehouse: Warehouse;
+  items: RequisitionItem[];
+}
+
+export type GrnStatus = 'DRAFT' | 'POSTED' | 'CANCELLED';
+
+export interface GoodsReceiptItem {
+  id: string;
+  goodsReceiptId: string;
+  purchaseItemId: string;
+  productId: string;
+  receivedQty: string;
+  /** Portion of receivedQty later reversed as received by mistake. */
+  reversedQty: string;
+  unitCost: string;
+  batchNumber?: string | null;
+  expiryDate?: string | null;
+  product: Product;
+}
+
+export interface GoodsReceipt {
+  id: string;
+  grnNumber: string;
+  purchaseId: string;
+  warehouseId: string;
+  supplierId: string;
+  receivedById: string;
+  receivedDate: string;
+  status: GrnStatus;
+  notes?: string | null;
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
+  cancelledBy?: { id: string; firstName: string; lastName: string } | null;
+  purchase: { id: string; purchaseNumber: string; status: PurchaseStatus };
+  warehouse: Warehouse;
+  supplier: Supplier;
+  receivedBy: { id: string; firstName: string; lastName: string };
+  items: GoodsReceiptItem[];
+}
+
+/** Per GRN line: how much can still be deleted, and why the rest can't (GET /goods-receipts/:id/deletable). */
+export interface GoodsReceiptDeletableLine {
+  goodsReceiptItemId: string;
+  remaining: string;
+  onReturn: string;
+  returnedCompleted: string;
+  inStock: string | null;
+  deletable: string;
+  used: string;
+}
+
+export type ReturnStatus = 'REQUESTED' | 'APPROVED' | 'COMPLETED' | 'REJECTED';
+export type ReturnReason = 'DAMAGED' | 'EXPIRED' | 'WRONG_ITEM' | 'POOR_QUALITY' | 'OTHER';
+
+export interface ReturnItem {
+  id: string;
+  returnId: string;
+  goodsReceiptItemId: string;
+  productId: string;
+  quantity: string;
+  reason: ReturnReason;
+  notes?: string | null;
+  product: Product;
+  goodsReceiptItem: GoodsReceiptItem & { goodsReceipt: GoodsReceipt };
+}
+
+export interface PurchaseReturn {
+  id: string;
+  returnNumber: string;
+  purchaseId: string;
+  supplierId: string;
+  warehouseId: string;
+  status: ReturnStatus;
+  requestedById: string;
+  approvedById?: string | null;
+  approvedAt?: string | null;
+  completedAt?: string | null;
+  notes?: string | null;
+  createdAt: string;
+  purchase: { id: string; purchaseNumber: string };
+  supplier: Supplier;
+  warehouse: Warehouse;
+  requestedBy: { id: string; firstName: string; lastName: string };
+  approvedBy?: { id: string; firstName: string; lastName: string } | null;
+  items: ReturnItem[];
 }
 
 export type WastageReason = 'EXPIRED' | 'DAMAGED' | 'SPOILED' | 'BURNED' | 'SPILLED' | 'OTHER';
@@ -320,7 +525,46 @@ export interface Permission {
 
 export interface RoleWithPermissions extends Role {
   permissions: { permission: Permission }[];
-  _count?: { users: number };
+  _count?: { users: number; additionalUsers: number };
+}
+
+/** One requisition/purchase-style "who did this" reference, reused for role assignment/override audit trails. */
+export interface UserRef {
+  id: string;
+  firstName: string;
+  lastName: string;
+}
+
+export interface UserRoleAssignment {
+  id: string;
+  role: { id: string; name: RoleName; isSystem?: boolean };
+}
+
+export interface UserPermissionOverride {
+  id: string;
+  permission: Permission;
+  effect: PermissionEffect;
+  reason?: string | null;
+  createdBy: UserRef;
+  createdAt: string;
+}
+
+/** One resolved permission a user effectively holds, and why - what the "Manage Access" panel shows. */
+export interface EffectivePermission {
+  key: string;
+  source: 'role' | 'direct';
+  viaRoles?: string[];
+}
+
+export interface UserAccess {
+  userId: string;
+  status: UserStatus;
+  primaryRole: { id: string; name: RoleName };
+  additionalRoles: UserRoleAssignment[];
+  overrides: UserPermissionOverride[];
+  effectivePermissions: EffectivePermission[];
+  /** What the user's role(s) alone give, before this user's own extra/removed permissions. */
+  rolePermissions: string[];
 }
 
 export interface PaginationMeta {
