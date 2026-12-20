@@ -59,7 +59,7 @@ Two Vercel projects from this repository.
 
 | Project | Root directory | Environment variables |
 |---|---|---|
-| API | `backend` | `DATABASE_URL` (Neon), `JWT_SECRET`, `JWT_REFRESH_SECRET`, `CORS_ORIGIN` (frontend URL), `NODE_ENV=production`, `SEED_*_PASSWORD`, optional `SEED_DEMO=true` |
+| API | `backend` | `DATABASE_URL` (Neon), `JWT_SECRET`, `JWT_REFRESH_SECRET`, `CORS_ORIGIN` (frontend URL), `SEED_*_PASSWORD` for a new database, optional `SEED_DEMO=true` (leave `NODE_ENV` unset: it would skip the build tools) |
 | Web | `frontend` | `VITE_API_URL=https://<api-domain>/api/v1`; optional `VITE_APP_NAME`, `VITE_CURRENCY` (default `RWF`) |
 
 The API's `vercel-build` script applies migrations and runs the seed on every deploy; both

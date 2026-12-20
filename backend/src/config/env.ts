@@ -17,8 +17,9 @@ function parseCorsOrigin(raw: string): string | string[] {
 }
 
 export const env = {
-  nodeEnv: process.env.NODE_ENV ?? 'development',
-  isProduction: process.env.NODE_ENV === 'production',
+  // A hosted deployment counts as production even if NODE_ENV was never set there.
+  nodeEnv: process.env.VERCEL ? 'production' : (process.env.NODE_ENV ?? 'development'),
+  isProduction: !!process.env.VERCEL || process.env.NODE_ENV === 'production',
   // process.env.PORT is respected either way - Vercel's own runtime ignores it (the serverless
   // entry in api/index.ts never calls .listen()), while a traditional host (or `npm run dev`,
   // defaulting to 4000) still binds to it via src/server.ts.
