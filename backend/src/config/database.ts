@@ -2,6 +2,8 @@ import { PrismaClient } from '@prisma/client';
 import { env } from './env';
 
 export const prisma = new PrismaClient({
+    // Stock operations make several round trips; the 5s default is too tight for a remote database.
+    transactionOptions: { maxWait: 10_000, timeout: 30_000 },
   log: env.isProduction ? ['error', 'warn'] : ['error', 'warn'],
 });
 
