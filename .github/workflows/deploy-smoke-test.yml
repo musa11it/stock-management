@@ -1,0 +1,73 @@
+name: deploy-smoke-test
+# One-off check of the live Vercel deployment, run from outside the developer's network.
+on:
+  push:
+    branches: [deploy-smoke-test]
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Smoke test
+        run: |
+          cat > smoke.mjs <<'JS'
+          const W = 'https://stock-management-web-nu.vercel.app';
+          const A = 'https://stock-management-api-eight.vercel.app';
+          const API = A + '/api/v1';
+          let fails = 0;
+          const ok = (cond, label, extra = '') => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${label} ${extra}`); if (!cond) fails++; };
+          const t0 = () => performance.now();
+          async function req(url, opts = {}) { const s = t0(); const r = await fetch(url, opts); const ms = Math.round(performance.now() - s); let body = null; const txt = await r.text(); try { body = JSON.parse(txt); } catch { body = txt; } return { r, body, ms }; }
+
+          // Website
+          for (const p of ['/', '/login', '/dashboard', '/products', '/sales']) { const { r, body, ms } = await req(W + p); ok(r.status === 200 && String(body).includes('<div id="root"'), `web ${p}`, `${r.status} ${ms}ms`); }
+          const html = (await req(W + '/')).body; const js = html.match(/assets\/index-[^"]+\.js/)?.[0];
+          const bundle = js ? (await req(W + '/' + js)).body : '';
+          ok(String(bundle).includes('stock-management-api-eight.vercel.app/api/v1'), 'web bundle points at production API');
+          const mv = await req(W + '/manifest.webmanifest'); console.log(`INFO  web manifest ${mv.r.status}`);
+
+          // API basics
+          let h = await req(A + '/health'); ok(h.r.status === 200 && h.body?.data?.status === 'ok', 'api /health', `${h.r.status} ${h.ms}ms (first call, may include cold start)`);
+          h = await req(A + '/health'); ok(h.r.status === 200, 'api /health warm', `${h.ms}ms`);
+          const pre = await fetch(API + '/auth/login', { method: 'OPTIONS', headers: { Origin: W, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type,authorization' } });
+          ok(pre.headers.get('access-control-allow-origin') === W, 'CORS allows the website', `${pre.status}`);
+          const evil = await fetch(API + '/auth/login', { method: 'OPTIONS', headers: { Origin: 'https://evil.example', 'Access-Control-Request-Method': 'POST' } });
+          ok(!evil.headers.get('access-control-allow-origin'), 'CORS refuses other origins');
+          const unauth = await req(API + '/products'); ok(unauth.r.status === 401, 'no token -> 401', `${unauth.r.status}`);
+          const bad = await req(API + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: W }, body: JSON.stringify({ email: 'admin@example.com', password: 'definitely-wrong-' + Date.now() }) });
+          ok(bad.r.status === 401, 'wrong password -> 401', `${bad.r.status}`);
+          const nf = await req(API + '/no-such-route'); ok(nf.r.status === 404 && nf.body?.success === false, 'unknown route -> JSON 404', `${nf.r.status}`);
+          const hdr = (await fetch(A + '/health')).headers; ok(!!hdr.get('strict-transport-security') && hdr.get('x-content-type-options') === 'nosniff', 'security headers present');
+
+          // Sign-in with the README's documented local default password
+          const login = await req(API + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: W }, body: JSON.stringify({ email: 'admin@example.com', password: 'Admin@12345' }) });
+          console.log(`INFO  login admin@example.com with README default password -> ${login.r.status} ${login.ms}ms`);
+          if (login.r.status !== 200) { console.log('INFO  default password does not work on production (good); authenticated checks skipped'); process.exit(fails ? 1 : 0); }
+          console.log('WARN  production admin account still uses the publicly documented default password');
+          const tok = login.body.data.accessToken; const refresh = login.body.data.refreshToken;
+          const H = { Authorization: 'Bearer ' + tok, Origin: W, 'Content-Type': 'application/json' };
+          const me = await req(API + '/auth/me', { headers: H }); ok(me.r.status === 200, 'GET /auth/me', `role=${me.body?.data?.role?.name ?? me.body?.data?.user?.role?.name ?? '?'}`);
+          for (const p of ['/products', '/sales', '/purchases', '/suppliers', '/warehouses', '/units', '/categories', '/users', '/roles', '/stock-movements', '/expenses', '/audit-logs', '/analytics/overview?period=ALL&tz=-120']) {
+            const { r, body, ms } = await req(API + p, { headers: H });
+            const d = body?.data; const n = Array.isArray(d) ? d.length : Array.isArray(d?.items) ? d.items.length : (body?.meta?.total ?? (d ? 'object' : '-'));
+            ok(r.status === 200, `GET ${p}`, `${r.status} ${ms}ms rows=${n}${body?.meta?.total !== undefined ? ' total=' + body.meta.total : ''}`);
+          }
+          // Write: create, read back, delete one clearly-named test category
+          const name = 'Deployment check ' + process.env.GITHUB_RUN_ID;
+          const c = await req(API + '/categories', { method: 'POST', headers: H, body: JSON.stringify({ name, description: 'Temporary record from the deployment smoke test' }) });
+          ok(c.r.status === 201 || c.r.status === 200, 'POST /categories (DB write)', `${c.r.status} ${c.ms}ms`);
+          const id = c.body?.data?.id;
+          if (id) {
+            const g = await req(API + '/categories/' + id, { headers: H }); ok(g.r.status === 200 && g.body?.data?.name === name, 'read back written row');
+            const u = await req(API + '/categories/' + id, { method: 'PATCH', headers: H, body: JSON.stringify({ description: 'updated' }) }); ok(u.r.status === 200, 'PATCH /categories/:id (DB update)');
+            const del = await req(API + '/categories/' + id, { method: 'DELETE', headers: H }); ok(del.r.status === 200 || del.r.status === 204, 'DELETE test category (cleanup)', `${del.r.status}`);
+          }
+          const rf = await req(API + '/auth/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: W }, body: JSON.stringify({ refreshToken: refresh }) });
+          ok(rf.r.status === 200 && !!rf.body?.data?.accessToken, 'POST /auth/refresh', `${rf.r.status}`);
+          const lo = await req(API + '/auth/logout', { method: 'POST', headers: H, body: '{}' }); ok(lo.r.status === 200 || lo.r.status === 204, 'POST /auth/logout', `${lo.r.status}`);
+          for (const e of ['manager@example.com:Manager@12345', 'staff@example.com:Staff@12345']) { const [email, password] = e.split(':'); const l = await req(API + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) }); console.log(`INFO  login ${email} with README default -> ${l.r.status}`);
+            if (l.r.status === 200 && email.startsWith('staff')) { const s = await req(API + '/users', { headers: { Authorization: 'Bearer ' + l.body.data.accessToken } }); ok(s.r.status === 403, 'staff cannot list users (authorization)', `${s.r.status}`); } }
+          console.log(fails ? `${fails} check(s) failed` : 'ALL CHECKS PASSED'); process.exit(fails ? 1 : 0);
+          JS
+          node smoke.mjs
