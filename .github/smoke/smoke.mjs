@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 const W = 'https://stock-management-web-nu.vercel.app';
 const A = 'https://stock-management-api-eight.vercel.app';
 const API = A + '/api/v1';
-const RUN = 'SMOKE-' + (process.env.GITHUB_RUN_ID || Date.now());
+const RUN = 'SMOKE-' + (process.env.GITHUB_RUN_ID || Date.now()) + '-' + (process.env.GITHUB_RUN_ATTEMPT || '1');
 let fails = 0;
 const results = [];
 const ok = (cond, label, extra = '') => { const line = `${cond ? 'PASS' : 'FAIL'}  ${label}${extra ? '  (' + extra + ')' : ''}`; console.log(line); results.push(line); if (!cond) fails++; };
