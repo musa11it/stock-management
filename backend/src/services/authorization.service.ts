@@ -1,4 +1,5 @@
 import { prisma } from '../config/database';
+import { AppError } from '../errors/AppError';
 import { WILDCARD_PERMISSION } from '../constants/roles';
 import { PERMISSIONS } from '../constants/permissions';
 
@@ -154,6 +155,17 @@ export async function countOtherActiveWildcardHolders(excludingUserId: string): 
 export async function userHoldsWildcard(userId: string): Promise<boolean> {
   const access = await resolveAccess(userId);
   return access.hasWildcard;
+}
+
+/**
+ * Escalation guard: only someone who already has full access may hand it out or change the
+ * access of someone who has it. Without this, a user given e.g. users.create or roles.update
+ * (but not '*') could create a SUPER_ADMIN, or add '*' to a role, and so promote themselves.
+ */
+export async function assertFullAccess(actorId: string): Promise<void> {
+  if (!(await userHoldsWildcard(actorId))) {
+    throw AppError.forbidden('Only a user with full access can grant full access or change a full-access account.', 'FULL_ACCESS_REQUIRED');
+  }
 }
 
 /** True if this role itself grants '*' (regardless of who holds it) - used by the role-removal lockout guard. */

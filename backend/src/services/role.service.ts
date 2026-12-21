@@ -1,7 +1,7 @@
 import { prisma } from '../config/database';
 import { AppError } from '../errors/AppError';
 import { writeAuditLog } from './auditLog.service';
-import { countActiveWildcardHoldersExcludingRole } from './authorization.service';
+import { assertFullAccess, countActiveWildcardHoldersExcludingRole, userHoldsWildcard } from './authorization.service';
 import { WILDCARD_PERMISSION } from '../constants/roles';
 
 export async function listRoles() {
@@ -92,6 +92,16 @@ export async function setRolePermissions(id: string, permissionKeys: string[], a
         'LAST_ADMIN_LOCKOUT',
       );
     }
+  }
+
+  // Escalation guards: adding or removing '*' is for full-access users only, and nobody without
+  // full access may edit a role they hold themselves (that would let them grant themselves more).
+  if (willGrantWildcard !== currentlyGrantsWildcard) await assertFullAccess(actorId);
+  if (!(await userHoldsWildcard(actorId))) {
+    const holdsRole = await prisma.user.count({
+      where: { id: actorId, OR: [{ roleId: id }, { additionalRoles: { some: { roleId: id } } }] },
+    });
+    if (holdsRole) throw AppError.forbidden('You cannot change the permissions of a role you hold - ask another administrator.', 'SELF_ACCESS_CHANGE');
   }
 
   await prisma.$transaction(async (tx) => {

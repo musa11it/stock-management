@@ -24,6 +24,8 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
       sendError(res, 'Record not found', 404, 'NOT_FOUND');
       return;
     }
+    // eslint-disable-next-line no-console
+    console.error(err);
     sendError(res, 'Database request error', 400, 'DATABASE_ERROR', env.isProduction ? undefined : err.meta);
     return;
   }
@@ -34,9 +36,9 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   }
 
   const message = err instanceof Error ? err.message : 'Unexpected error occurred';
-  if (!env.isProduction) {
-    // eslint-disable-next-line no-console
-    console.error(err);
-  }
+  // Always log server-side (Vercel keeps these in the project's logs); the client still only
+  // gets a generic message in production.
+  // eslint-disable-next-line no-console
+  console.error(err);
   sendError(res, env.isProduction ? 'Internal server error' : message, 500, 'INTERNAL_ERROR');
 }

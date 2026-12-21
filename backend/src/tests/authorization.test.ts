@@ -90,25 +90,29 @@ describe('authorization.service.resolveAccess - evaluation order', () => {
   });
 
   it('a direct DENY overrides even a wildcard-granting role (the critical case)', async () => {
+    // Handing out full access, and changing a full-access user, needs a full-access actor.
+    const fullAccessActorId = (await createTestUser('SUPER_ADMIN')).id;
     const custom = await createRole({ name: `Temp Super ${uniqueSuffix()}`, description: 'test' }, staffId);
-    await setRolePermissions(custom.id, [WILDCARD_PERMISSION], staffId);
-    await assignRole(staffId, custom.id, actorId);
+    await setRolePermissions(custom.id, [WILDCARD_PERMISSION], fullAccessActorId);
+    await assignRole(staffId, custom.id, fullAccessActorId);
 
     let access = await resolveAccess(staffId);
     expect(access.hasWildcard).toBe(true);
     expect(access.permissions.has('settings.manage')).toBe(true); // wildcard grants everything...
 
     const pid = await permissionId('settings.manage');
-    await setPermissionOverride(staffId, pid, 'DENY', actorId, 'even wildcard holders can be denied one thing');
+    await setPermissionOverride(staffId, pid, 'DENY', fullAccessActorId, 'even wildcard holders can be denied one thing');
 
     access = await resolveAccess(staffId);
     expect(access.permissions.has('settings.manage')).toBe(false); // ...except this one, explicitly denied
     expect(access.permissions.has('products.read')).toBe(true); // everything else from the wildcard is untouched
 
-    await revokePermissionOverride(staffId, pid, actorId);
-    await removeRole(staffId, custom.id, actorId);
+    await revokePermissionOverride(staffId, pid, fullAccessActorId);
+    await removeRole(staffId, custom.id, fullAccessActorId);
     await prisma.rolePermission.deleteMany({ where: { roleId: custom.id } });
     await prisma.role.delete({ where: { id: custom.id } });
+    await prisma.auditLog.deleteMany({ where: { userId: fullAccessActorId } });
+    await prisma.user.delete({ where: { id: fullAccessActorId } });
   });
 
   it('no role and no override means default deny', async () => {
@@ -214,7 +218,8 @@ describe('self-lockout guard: the last active wildcard holder is protected', () 
     secondAdminId = second.id;
     await prisma.user.update({ where: { id: secondAdminId }, data: { roleId: wildcardRoleId } });
 
-    const updated = await updateUser(onlyAdminId, { status: 'INACTIVE' }, staffId);
+    // Changing a full-access account needs a full-access actor - the second holder.
+    const updated = await updateUser(onlyAdminId, { status: 'INACTIVE' }, secondAdminId);
     expect(updated.status).toBe('INACTIVE');
     // restore for cleanup symmetry / in case afterAll relies on it existing
     await prisma.user.update({ where: { id: onlyAdminId }, data: { status: 'ACTIVE' } });

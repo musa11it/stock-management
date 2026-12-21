@@ -4,7 +4,7 @@ import { AppError } from '../errors/AppError';
 import { hashPassword } from '../utils/password';
 import { resolvePagination, buildMeta } from '../utils/pagination';
 import { writeAuditLog } from './auditLog.service';
-import { resolveAccess, countOtherActiveWildcardHolders, roleGrantsWildcard, userHoldsWildcard } from './authorization.service';
+import { assertFullAccess, resolveAccess, countOtherActiveWildcardHolders, roleGrantsWildcard, userHoldsWildcard } from './authorization.service';
 import { WILDCARD_PERMISSION } from '../constants/roles';
 
 const LAST_ADMIN_MESSAGE = 'This would leave the system with no active user holding full access. Assign another user full access first.';
@@ -72,6 +72,7 @@ export async function createUser(
 
   const role = await prisma.role.findUnique({ where: { name: input.roleName } });
   if (!role) throw AppError.badRequest('Invalid role', 'INVALID_ROLE');
+  if (await roleGrantsWildcard(role.id)) await assertFullAccess(actorId);
 
   const passwordHash = await hashPassword(input.password);
   const user = await prisma.user.create({
@@ -120,7 +121,9 @@ export async function updateUser(
   if ((losingActiveStatus || changingRole) && (await userHoldsWildcard(id))) {
     const remaining = await countOtherActiveWildcardHolders(id);
     if (remaining === 0) throw AppError.forbidden(LAST_ADMIN_MESSAGE, 'LAST_ADMIN_LOCKOUT');
+    await assertFullAccess(actorId);
   }
+  if (changingRole && (await roleGrantsWildcard(roleId!))) await assertFullAccess(actorId);
 
   const user = await prisma.user.update({
     where: { id },
@@ -149,6 +152,7 @@ export async function deleteUser(id: string, actorId: string) {
   if (await userHoldsWildcard(id)) {
     const remaining = await countOtherActiveWildcardHolders(id);
     if (remaining === 0) throw AppError.forbidden(LAST_ADMIN_MESSAGE, 'LAST_ADMIN_LOCKOUT');
+    await assertFullAccess(actorId);
   }
 
   await prisma.user.update({ where: { id }, data: { status: 'INACTIVE' } });
@@ -197,6 +201,7 @@ export async function replaceUserPermissions(userId: string, permissionKeys: str
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) throw AppError.notFound('User not found');
   assertNotSelf(userId, actorId);
+  if (await userHoldsWildcard(userId)) await assertFullAccess(actorId);
 
   const wanted = new Set(permissionKeys.filter((k) => k !== WILDCARD_PERMISSION));
   const permissions = await prisma.permission.findMany({ where: { key: { not: WILDCARD_PERMISSION } } });
@@ -249,6 +254,7 @@ export async function assignRole(userId: string, roleId: string, actorId: string
   if (!role) throw AppError.notFound('Role not found');
   if (user.roleId === roleId) throw AppError.conflict("This is already the user's primary role", 'ALREADY_PRIMARY_ROLE');
   assertNotSelf(userId, actorId);
+  if (await roleGrantsWildcard(roleId)) await assertFullAccess(actorId);
 
   const created = await prisma.userRole.upsert({
     where: { userId_roleId: { userId, roleId } },
@@ -276,6 +282,7 @@ export async function removeRole(userId: string, roleId: string, actorId: string
     const remaining = await countOtherActiveWildcardHolders(userId);
     if (remaining === 0) throw AppError.forbidden(LAST_ADMIN_MESSAGE, 'LAST_ADMIN_LOCKOUT');
   }
+  if (await userHoldsWildcard(userId)) await assertFullAccess(actorId);
 
   await prisma.userRole.delete({ where: { id: existing.id } });
   await writeAuditLog({
@@ -308,6 +315,7 @@ export async function setPermissionOverride(
     const remaining = await countOtherActiveWildcardHolders(userId);
     if (remaining === 0) throw AppError.forbidden(LAST_ADMIN_MESSAGE, 'LAST_ADMIN_LOCKOUT');
   }
+  if (permission.key === WILDCARD_PERMISSION || (await userHoldsWildcard(userId))) await assertFullAccess(actorId);
 
   const updated = await prisma.userPermission.upsert({
     where: { userId_permissionId: { userId, permissionId } },
@@ -338,6 +346,7 @@ export async function revokePermissionOverride(userId: string, permissionId: str
     const remaining = await countOtherActiveWildcardHolders(userId);
     if (remaining === 0) throw AppError.forbidden(LAST_ADMIN_MESSAGE, 'LAST_ADMIN_LOCKOUT');
   }
+  if (existing.permission.key === WILDCARD_PERMISSION || (await userHoldsWildcard(userId))) await assertFullAccess(actorId);
 
   await prisma.userPermission.delete({ where: { id: existing.id } });
   await writeAuditLog({
