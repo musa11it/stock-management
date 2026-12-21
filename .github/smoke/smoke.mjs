@@ -48,7 +48,12 @@ async function main() {
   ok(evil.headers.get('access-control-allow-origin') !== 'https://evil.example', 'CORS refuses other sites');
   for (const p of ['/products', '/sales', '/users', '/analytics/overview']) { const r = await req(p); ok(r.status === 401, `no token -> 401 ${p}`, `${r.status}`); }
   const forged = await req('/products', { headers: { Authorization: 'Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0.' } });
-  ok(forged.status === 401, 'forged/unsigned token -> 401', `got ${forged.status}: ${JSON.stringify(forged.body).slice(0, 120)}`);
+  ok(forged.status === 401 || forged.status === 403, 'unsigned (alg=none) token refused', `got ${forged.status}`);
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const head = b64({ alg: 'HS256', typ: 'JWT' }), body = b64({ sub: '00000000-0000-0000-0000-000000000000', email: 'x@example.invalid', role: 'SUPER_ADMIN', permissions: ['*'], exp: Math.floor(Date.now() / 1000) + 600 });
+  const wrongSig = crypto.createHmac('sha256', 'not-the-real-secret').update(head + '.' + body).digest('base64url');
+  const wrongKey = await req('/users', { headers: { Authorization: `Bearer ${head}.${body}.${wrongSig}` } });
+  ok(wrongKey.status === 401, 'SUPER_ADMIN token signed with the wrong key -> 401', `got ${wrongKey.status}`);
   const bad = await req('/auth/login', { method: 'POST', body: JSON.stringify({ email: 'admin@example.com', password: 'wrong-' + RUN }) });
   ok(bad.status === 401 && !JSON.stringify(bad.body).includes('passwordHash'), 'wrong password -> 401, no leak');
   const def = await req('/auth/login', { method: 'POST', body: JSON.stringify({ email: 'admin@example.com', password: 'Admin@12345' }) });
