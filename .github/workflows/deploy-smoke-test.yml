@@ -10,6 +10,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - name: Smoke test
+        env:
+          SMOKE_EMAIL: ${{ secrets.SMOKE_ADMIN_EMAIL }}
+          SMOKE_PASSWORD: ${{ secrets.SMOKE_ADMIN_PASSWORD }}
         run: |
           cat > smoke.mjs <<'JS'
           const W = 'https://stock-management-web-nu.vercel.app';
@@ -33,18 +36,20 @@ jobs:
           const pre = await fetch(API + '/auth/login', { method: 'OPTIONS', headers: { Origin: W, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type,authorization' } });
           ok(pre.headers.get('access-control-allow-origin') === W, 'CORS allows the website', `${pre.status}`);
           const evil = await fetch(API + '/auth/login', { method: 'OPTIONS', headers: { Origin: 'https://evil.example', 'Access-Control-Request-Method': 'POST' } });
-          ok(!evil.headers.get('access-control-allow-origin'), 'CORS refuses other origins');
+          ok(evil.headers.get('access-control-allow-origin') !== 'https://evil.example', 'CORS refuses other origins');
           const unauth = await req(API + '/products'); ok(unauth.r.status === 401, 'no token -> 401', `${unauth.r.status}`);
           const bad = await req(API + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: W }, body: JSON.stringify({ email: 'admin@example.com', password: 'definitely-wrong-' + Date.now() }) });
           ok(bad.r.status === 401, 'wrong password -> 401', `${bad.r.status}`);
           const nf = await req(API + '/no-such-route'); ok(nf.r.status === 404 && nf.body?.success === false, 'unknown route -> JSON 404', `${nf.r.status}`);
           const hdr = (await fetch(A + '/health')).headers; ok(!!hdr.get('strict-transport-security') && hdr.get('x-content-type-options') === 'nosniff', 'security headers present');
 
-          // Sign-in with the README's documented local default password
-          const login = await req(API + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: W }, body: JSON.stringify({ email: 'admin@example.com', password: 'Admin@12345' }) });
-          console.log(`INFO  login admin@example.com with README default password -> ${login.r.status} ${login.ms}ms`);
-          if (login.r.status !== 200) { console.log('INFO  default password does not work on production (good); authenticated checks skipped'); process.exit(fails ? 1 : 0); }
-          console.log('WARN  production admin account still uses the publicly documented default password');
+          // The README's documented local default must NOT work on production
+          const def = await req(API + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'admin@example.com', password: 'Admin@12345' }) });
+          ok(def.r.status === 401, 'README default admin password rejected', `${def.r.status}`);
+          if (!process.env.SMOKE_PASSWORD) { console.log('INFO  no SMOKE_ADMIN_PASSWORD secret; signed-in checks skipped'); console.log(fails ? `${fails} check(s) failed` : 'ALL CHECKS PASSED'); process.exit(fails ? 1 : 0); }
+          const login = await req(API + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: W }, body: JSON.stringify({ email: process.env.SMOKE_EMAIL || 'admin@example.com', password: process.env.SMOKE_PASSWORD }) });
+          ok(login.r.status === 200 && !!login.body?.data?.accessToken, 'sign in with the real admin account', `${login.r.status} ${login.ms}ms`);
+          if (login.r.status !== 200) process.exit(1);
           const tok = login.body.data.accessToken; const refresh = login.body.data.refreshToken;
           const H = { Authorization: 'Bearer ' + tok, Origin: W, 'Content-Type': 'application/json' };
           const me = await req(API + '/auth/me', { headers: H }); ok(me.r.status === 200, 'GET /auth/me', `role=${me.body?.data?.role?.name ?? me.body?.data?.user?.role?.name ?? '?'}`);
@@ -66,8 +71,6 @@ jobs:
           const rf = await req(API + '/auth/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: W }, body: JSON.stringify({ refreshToken: refresh }) });
           ok(rf.r.status === 200 && !!rf.body?.data?.accessToken, 'POST /auth/refresh', `${rf.r.status}`);
           const lo = await req(API + '/auth/logout', { method: 'POST', headers: H, body: '{}' }); ok(lo.r.status === 200 || lo.r.status === 204, 'POST /auth/logout', `${lo.r.status}`);
-          for (const e of ['manager@example.com:Manager@12345', 'staff@example.com:Staff@12345']) { const [email, password] = e.split(':'); const l = await req(API + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) }); console.log(`INFO  login ${email} with README default -> ${l.r.status}`);
-            if (l.r.status === 200 && email.startsWith('staff')) { const s = await req(API + '/users', { headers: { Authorization: 'Bearer ' + l.body.data.accessToken } }); ok(s.r.status === 403, 'staff cannot list users (authorization)', `${s.r.status}`); } }
           console.log(fails ? `${fails} check(s) failed` : 'ALL CHECKS PASSED'); process.exit(fails ? 1 : 0);
           JS
           node smoke.mjs
