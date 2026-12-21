@@ -48,7 +48,7 @@ async function main() {
   ok(evil.headers.get('access-control-allow-origin') !== 'https://evil.example', 'CORS refuses other sites');
   for (const p of ['/products', '/sales', '/users', '/analytics/overview']) { const r = await req(p); ok(r.status === 401, `no token -> 401 ${p}`, `${r.status}`); }
   const forged = await req('/products', { headers: { Authorization: 'Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0.' } });
-  ok(forged.status === 401, 'forged/unsigned token -> 401');
+  ok(forged.status === 401, 'forged/unsigned token -> 401', `got ${forged.status}: ${JSON.stringify(forged.body).slice(0, 120)}`);
   const bad = await req('/auth/login', { method: 'POST', body: JSON.stringify({ email: 'admin@example.com', password: 'wrong-' + RUN }) });
   ok(bad.status === 401 && !JSON.stringify(bad.body).includes('passwordHash'), 'wrong password -> 401, no leak');
   const def = await req('/auth/login', { method: 'POST', body: JSON.stringify({ email: 'admin@example.com', password: 'Admin@12345' }) });
