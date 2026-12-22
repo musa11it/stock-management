@@ -1,0 +1,32 @@
+name: deploy-smoke-test
+# Live check of the production deployment, run from outside the developer's network.
+# Lives only on the deploy-smoke-test branch; see .github/smoke/smoke.mjs for what it does.
+on:
+  push:
+    branches: [deploy-smoke-test]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Smoke test
+        env:
+          SMOKE_EMAIL: ${{ secrets.SMOKE_ADMIN_EMAIL }}
+          SMOKE_PASSWORD: ${{ secrets.SMOKE_ADMIN_PASSWORD }}
+        run: node .github/smoke/smoke.mjs
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Install Chromium
+        run: npm i --no-save playwright@1 && npx playwright install --with-deps chromium
+      - name: Browser check
+        run: node .github/smoke/browser.mjs
