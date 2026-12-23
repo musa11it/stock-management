@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { runWithTenant } from '../config/tenant';
 import { prisma } from '../config/database';
 import { AppError } from '../errors/AppError';
 import { comparePassword, hashPassword } from '../utils/password';
@@ -18,7 +19,7 @@ async function issueTokens(user: { id: string; email: string; role: { name: stri
 }
 
 export async function login(email: string, password: string, meta: { ipAddress?: string; userAgent?: string }) {
-  const user = await prisma.user.findUnique({ where: { email }, include: { role: true } });
+  const user = await prisma.user.findUnique({ where: { email }, include: { role: true, company: { select: { id: true, name: true, email: true, logo: true, currency: true, status: true } } } });
   if (!user) {
     throw AppError.unauthorized('Invalid email or password', 'INVALID_CREDENTIALS');
   }
@@ -31,16 +32,20 @@ export async function login(email: string, password: string, meta: { ipAddress?:
   if (!valid) {
     throw AppError.unauthorized('Invalid email or password', 'INVALID_CREDENTIALS');
   }
+  if (user.company && user.company.status !== 'ACTIVE') {
+    throw AppError.forbidden('This company account is suspended. Contact the system administrator.', 'COMPANY_SUSPENDED');
+  }
 
   await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-  await writeAuditLog({
+  // The sign-in is recorded in the user's own company.
+  await runWithTenant({ companyId: user.companyId }, () => writeAuditLog({
     userId: user.id,
     action: 'LOGIN',
     entity: 'User',
     entityId: user.id,
     ipAddress: meta.ipAddress,
     userAgent: meta.userAgent,
-  });
+  }));
 
   const tokens = await issueTokens(user);
   return { user, ...tokens };
@@ -104,7 +109,7 @@ export async function resetPassword(token: string, newPassword: string) {
 export async function getCurrentUser(userId: string) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    include: { role: { include: { permissions: { include: { permission: true } } } } },
+    include: { role: { include: { permissions: { include: { permission: true } } } }, company: { select: { id: true, name: true, email: true, logo: true, currency: true, status: true } } },
   });
   if (!user) throw AppError.notFound('User not found');
   // Flat, resolved list (roles + additional roles + direct GRANT/DENY) - what the frontend

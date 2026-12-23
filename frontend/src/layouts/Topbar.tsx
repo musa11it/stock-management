@@ -5,6 +5,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { Badge } from '@/components/ui/Badge';
 import { APP_NAME } from '@/config/app';
 import { roleLabel } from '@/lib/roleLabel';
+import { CompanySwitcher } from './CompanySwitcher';
 
 export function Topbar() {
   const { user, logout } = useAuth();
@@ -35,7 +36,9 @@ export function Topbar() {
         </span>
         <span className="text-sm font-semibold text-slate-900">{APP_NAME}</span>
       </Link>
-      <div className="flex-1" />
+      <div className="flex min-w-0 flex-1 justify-end sm:justify-start lg:pl-0">
+        <CompanySwitcher />
+      </div>
       <div className="relative" ref={ref}>
         <button onClick={() => setOpen((v) => !v)} className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-100">
           <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-100 text-sm font-semibold text-brand-700">

@@ -2,7 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcrypt';
 import { PERMISSIONS, ROLE_PERMISSIONS } from '../src/constants/permissions';
 import { BUILT_IN_ROLES, WILDCARD_PERMISSION } from '../src/constants/roles';
-import { seedDemoData } from './demo';
+import { DEFAULT_UNITS, DEFAULT_WAREHOUSE_NAME } from '../src/constants/companyDefaults';
 
 const prisma = new PrismaClient();
 
@@ -15,10 +15,19 @@ const ACCOUNTS = [
   { role: 'STAFF', first: 'Sales', last: 'Staff', env: 'STAFF', email: 'staff@example.com', password: 'Staff@12345' },
 ] as const;
 
-const UNITS = [
-  ['Piece', 'PC'], ['Meter', 'M'], ['Box', 'BOX'], ['Pack', 'PACK'], ['Roll', 'ROLL'], ['Set', 'SET'], ['Pair', 'PAIR'],
-  ['Bundle', 'BDL'], ['Carton', 'CTN'], ['Bag', 'BAG'], ['Sheet', 'SHT'], ['Kilogram', 'KG'], ['Litre', 'L'],
-];
+
+let demoCompany: string | undefined;
+async function demoCompanyId(): Promise<string> {
+  if (demoCompany) return demoCompany;
+  const email = 'demo-company@example.com';
+  const company = (await prisma.company.findUnique({ where: { email } })) ?? (await prisma.company.create({ data: { name: 'Demo Company', email } }));
+  await prisma.unit.createMany({ data: DEFAULT_UNITS.map(([name, abbreviation]) => ({ companyId: company.id, name, abbreviation })), skipDuplicates: true });
+  if (!(await prisma.warehouse.findFirst({ where: { companyId: company.id } }))) {
+    await prisma.warehouse.create({ data: { companyId: company.id, name: DEFAULT_WAREHOUSE_NAME } });
+  }
+  demoCompany = company.id;
+  return company.id;
+}
 
 async function main() {
   console.log('Seeding roles & permissions...');
@@ -53,12 +62,8 @@ async function main() {
     });
   }
 
-  console.log('Seeding units and main store...');
-  for (const [name, abbreviation] of UNITS) {
-    const exists = await prisma.unit.findFirst({ where: { OR: [{ name }, { abbreviation }] } });
-    if (!exists) await prisma.unit.create({ data: { name, abbreviation } });
-  }
-  if ((await prisma.warehouse.count()) === 0) await prisma.warehouse.create({ data: { name: 'Main Store' } });
+  // Units and the main store belong to a company now: each company gets its own when it is
+  // created (company.service.ts createCompany).
 
   console.log('Seeding accounts...');
   const created: string[] = [];
@@ -68,8 +73,12 @@ async function main() {
     const password = process.env[`SEED_${account.env}_PASSWORD`] ?? (hosted ? undefined : account.password);
     let user = await prisma.user.findUnique({ where: { email } });
     if (!user && password) {
+      // A SUPER_ADMIN belongs to no company; seeded MANAGER/STAFF accounts (local development)
+      // join a local demo company.
+      const companyId = account.role === 'SUPER_ADMIN' ? null : await demoCompanyId();
       user = await prisma.user.create({
         data: {
+          companyId,
           firstName: account.first,
           lastName: account.last,
           email,
@@ -85,7 +94,7 @@ async function main() {
   }
   if (created.length) console.log(`Accounts created:\n${created.join('\n')}`);
 
-  if (process.env.SEED_DEMO === 'true') await seedDemoData(prisma);
+  if (process.env.SEED_DEMO === 'true') console.log('SEED_DEMO is no longer supported: demo data has to belong to a company.');
   console.log('Seed complete.');
 }
 

@@ -24,6 +24,7 @@ import {
   Boxes,
   HandCoins,
   Menu,
+  Building2,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -41,6 +42,10 @@ export interface NavGroup {
 }
 
 export const navGroups: NavGroup[] = [
+  {
+    title: 'Platform',
+    items: [{ label: 'Companies', to: '/companies', icon: Building2, roles: ['SUPER_ADMIN'] }],
+  },
   {
     title: 'Overview',
     items: [

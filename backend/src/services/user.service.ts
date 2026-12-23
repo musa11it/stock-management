@@ -1,4 +1,5 @@
 import { Prisma, PermissionEffect, UserStatus } from '@prisma/client';
+import { currentCompanyId } from '../config/tenant';
 import { prisma } from '../config/database';
 import { AppError } from '../errors/AppError';
 import { hashPassword } from '../utils/password';
@@ -27,11 +28,22 @@ const userSelect = {
   phone: true,
   status: true,
   managerId: true,
+  companyId: true,
+  company: { select: { id: true, name: true, email: true } },
   lastLoginAt: true,
   createdAt: true,
   updatedAt: true,
   role: { select: { id: true, name: true } },
 } satisfies Prisma.UserSelect;
+
+/**
+ * Users are not scoped automatically (a SUPER_ADMIN belongs to no company), so every lookup here
+ * adds this: inside a company only that company's users exist; at platform level, all of them.
+ */
+function companyScope(): Prisma.UserWhereInput {
+  const companyId = currentCompanyId();
+  return companyId ? { companyId } : {};
+}
 
 export async function listUsers(query: { page?: number; limit?: number; search?: string; role?: string; status?: UserStatus }) {
   const { skip, take, page, limit } = resolvePagination(query);
@@ -47,6 +59,7 @@ export async function listUsers(query: { page?: number; limit?: number; search?:
       : {}),
     ...(query.role ? { role: { name: query.role } } : {}),
     ...(query.status ? { status: query.status } : {}),
+    ...companyScope(),
   };
 
   const [data, total] = await Promise.all([
@@ -58,7 +71,7 @@ export async function listUsers(query: { page?: number; limit?: number; search?:
 }
 
 export async function getUserById(id: string) {
-  const user = await prisma.user.findUnique({ where: { id }, select: userSelect });
+  const user = await prisma.user.findFirst({ where: { id, ...companyScope() }, select: userSelect });
   if (!user) throw AppError.notFound('User not found');
   return user;
 }
@@ -74,9 +87,21 @@ export async function createUser(
   if (!role) throw AppError.badRequest('Invalid role', 'INVALID_ROLE');
   if (await roleGrantsWildcard(role.id)) await assertFullAccess(actorId);
 
+  // New users join the company the request works in. Only a full-access account may exist
+  // outside every company, so a non-full-access user needs a company.
+  const companyId = currentCompanyId();
+  if (!companyId && !(await roleGrantsWildcard(role.id))) {
+    throw AppError.badRequest('Choose the company this user belongs to first', 'COMPANY_REQUIRED');
+  }
+  if (input.managerId) {
+    const manager = await prisma.user.findFirst({ where: { id: input.managerId, ...companyScope() } });
+    if (!manager) throw AppError.badRequest('Manager not found', 'INVALID_MANAGER');
+  }
+
   const passwordHash = await hashPassword(input.password);
   const user = await prisma.user.create({
     data: {
+      companyId,
       firstName: input.firstName,
       lastName: input.lastName,
       email: input.email,
@@ -97,7 +122,7 @@ export async function updateUser(
   input: { password?: string; firstName?: string; lastName?: string; phone?: string; roleName?: string; status?: UserStatus; managerId?: string | null },
   actorId: string,
 ) {
-  const existing = await prisma.user.findUnique({ where: { id }, include: { role: true } });
+  const existing = await prisma.user.findFirst({ where: { id, ...companyScope() }, include: { role: true } });
   if (!existing) throw AppError.notFound('User not found');
 
   if (input.password && id !== actorId && (await userHoldsWildcard(id)) && !(await userHoldsWildcard(actorId))) {
@@ -125,6 +150,10 @@ export async function updateUser(
   }
   if (changingRole && (await roleGrantsWildcard(roleId!))) await assertFullAccess(actorId);
 
+  if (input.managerId) {
+    const manager = await prisma.user.findFirst({ where: { id: input.managerId, ...companyScope() } });
+    if (!manager) throw AppError.badRequest('Manager not found', 'INVALID_MANAGER');
+  }
   const user = await prisma.user.update({
     where: { id },
     data: {
@@ -144,7 +173,7 @@ export async function updateUser(
 }
 
 export async function deleteUser(id: string, actorId: string) {
-  const existing = await prisma.user.findUnique({ where: { id }, include: { role: true } });
+  const existing = await prisma.user.findFirst({ where: { id, ...companyScope() }, include: { role: true } });
   if (!existing) throw AppError.notFound('User not found');
   if (id === actorId) {
     throw AppError.badRequest('You cannot delete your own account');
@@ -164,7 +193,7 @@ export async function deleteUser(id: string, actorId: string) {
 // ==========================================================================
 
 export async function getUserAccess(userId: string) {
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, status: true, role: { select: { id: true, name: true } } } });
+  const user = await prisma.user.findFirst({ where: { id: userId, ...companyScope() }, select: { id: true, status: true, role: { select: { id: true, name: true } } } });
   if (!user) throw AppError.notFound('User not found');
 
   const [additionalRoles, overrides, access] = await Promise.all([
@@ -198,7 +227,7 @@ export async function getUserAccess(userId: string) {
  * The wildcard '*' is managed through roles, never here - an existing '*' override is kept as is.
  */
 export async function replaceUserPermissions(userId: string, permissionKeys: string[], actorId: string, reason?: string) {
-  const user = await prisma.user.findUnique({ where: { id: userId } });
+  const user = await prisma.user.findFirst({ where: { id: userId, ...companyScope() } });
   if (!user) throw AppError.notFound('User not found');
   assertNotSelf(userId, actorId);
   if (await userHoldsWildcard(userId)) await assertFullAccess(actorId);
@@ -248,7 +277,7 @@ export async function replaceUserPermissions(userId: string, permissionKeys: str
 }
 
 export async function assignRole(userId: string, roleId: string, actorId: string) {
-  const user = await prisma.user.findUnique({ where: { id: userId } });
+  const user = await prisma.user.findFirst({ where: { id: userId, ...companyScope() } });
   if (!user) throw AppError.notFound('User not found');
   const role = await prisma.role.findUnique({ where: { id: roleId } });
   if (!role) throw AppError.notFound('Role not found');
@@ -301,7 +330,7 @@ export async function setPermissionOverride(
   actorId: string,
   reason: string | undefined,
 ) {
-  const user = await prisma.user.findUnique({ where: { id: userId } });
+  const user = await prisma.user.findFirst({ where: { id: userId, ...companyScope() } });
   if (!user) throw AppError.notFound('User not found');
   const permission = await prisma.permission.findUnique({ where: { id: permissionId } });
   if (!permission) throw AppError.notFound('Permission not found');

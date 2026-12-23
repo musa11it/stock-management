@@ -1,11 +1,17 @@
 import { CURRENCY } from '@/config/app';
 
+/** The signed-in company's currency (falls back to the app default). Set by CompanySwitcher. */
+let activeCurrency = CURRENCY;
+export function setActiveCurrency(currency: string | null | undefined): void {
+  activeCurrency = currency?.trim() || CURRENCY;
+}
+
 type Numeric = number | string | null | undefined;
 
 const num = (v: Numeric) => Number(v ?? 0) || 0;
 
 export function money(v: Numeric): string {
-  return `${CURRENCY} ${num(v).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  return `${activeCurrency} ${num(v).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 }
 
 /** Short form for tight spaces (charts, small cards): 1.2M, 45K. */

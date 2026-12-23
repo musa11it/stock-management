@@ -40,7 +40,7 @@ describe('role-permission audit', () => {
     ]) {
       expect(manager).toContain(required);
     }
-    for (const forbidden of ['users.create', 'users.update', 'users.delete', 'roles.read', 'roles.update', 'settings.manage', 'audit_logs.read']) {
+    for (const forbidden of ['users.delete', 'roles.create', 'roles.update', 'roles.delete', 'roles.assign', 'settings.manage', 'audit_logs.read']) {
       expect(manager).not.toContain(forbidden);
     }
   });

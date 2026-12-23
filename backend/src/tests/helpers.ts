@@ -1,10 +1,12 @@
 import crypto from 'crypto';
-import { PrismaClient, ProductType } from '@prisma/client';
+import { ProductType } from '@prisma/client';
+import { prisma } from '../config/database';
 import { hashPassword } from '../utils/password';
 import { getDefaultWarehouseId } from '../services/warehouse.service';
 import { BuiltInRoleName } from '../constants/roles';
 
-export const prisma = new PrismaClient();
+// The company-scoped client the app uses; tests/setup.ts gives it a test company.
+export { prisma };
 
 let counter = 0;
 

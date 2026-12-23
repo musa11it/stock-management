@@ -48,7 +48,9 @@ export const ROLE_PERMISSIONS: Record<'MANAGER' | 'STAFF', PermissionKey[]> = {
     'production.read', 'production.create', 'production.complete',
     'expenses.read', 'expenses.create',
     'reports.read',
-    'users.read',
+    // A company's MANAGER adds and edits that company's own staff (never deletes; users are
+    // always limited to the manager's company - see user.service.ts).
+    'users.read', 'users.create', 'users.update', 'roles.read',
   ],
   // Operational only: can view assigned stock, record consumption, report wastage, and take/
   // make sales. Deliberately excludes supplier

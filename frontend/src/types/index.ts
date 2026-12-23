@@ -25,6 +25,24 @@ export interface User {
   lastLoginAt?: string | null;
   createdAt: string;
   role: { id: string; name: RoleName };
+  companyId?: string | null;
+  company?: { id: string; name?: string | null; email: string; logo?: string | null; currency?: string | null; status?: CompanyStatus } | null;
+}
+
+export type CompanyStatus = 'ACTIVE' | 'SUSPENDED';
+
+export interface Company {
+  id: string;
+  name?: string | null;
+  email: string;
+  phone?: string | null;
+  address?: string | null;
+  tin?: string | null;
+  currency?: string | null;
+  logo?: string | null;
+  status: CompanyStatus;
+  createdAt: string;
+  _count?: { users: number; products: number; sales: number };
 }
 
 export interface AuthUser extends User {

@@ -33,11 +33,13 @@ export async function getDefaultWarehouseId(client: Prisma.TransactionClient | t
   if (main) return main.id;
   const oldest = await client.warehouse.findFirst({ where: { isActive: true }, orderBy: { createdAt: 'asc' } });
   if (oldest) return oldest.id;
-  const created = await client.warehouse.upsert({
-    where: { name: MAIN_WAREHOUSE_NAME },
-    update: { isActive: true },
-    create: { name: MAIN_WAREHOUSE_NAME },
-  });
+  // Names are unique per company; the client is company-scoped, so this finds this company's.
+  const existing = await client.warehouse.findFirst({ where: { name: MAIN_WAREHOUSE_NAME } });
+  if (existing) {
+    await client.warehouse.update({ where: { id: existing.id }, data: { isActive: true } });
+    return existing.id;
+  }
+  const created = await client.warehouse.create({ data: { name: MAIN_WAREHOUSE_NAME } });
   return created.id;
 }
 

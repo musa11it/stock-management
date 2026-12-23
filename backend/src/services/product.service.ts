@@ -109,7 +109,7 @@ export async function createProduct(input: CreateProductInput, actorId: string) 
   const [category, unit, existing] = await Promise.all([
     prisma.category.findUnique({ where: { id: input.categoryId } }),
     prisma.unit.findUnique({ where: { id: input.unitId } }),
-    prisma.product.findUnique({ where: { name: input.name } }),
+    prisma.product.findFirst({ where: { name: input.name } }),
   ]);
   if (!category) throw AppError.badRequest('Category not found', 'INVALID_CATEGORY');
   if (!unit) throw AppError.badRequest('Unit not found', 'INVALID_UNIT');
@@ -159,7 +159,7 @@ export async function updateProduct(id: string, input: UpdateProductInput, actor
   const { purchaseUnits, ...rest } = input;
 
   if (input.name && input.name !== existing.name) {
-    const nameTaken = await prisma.product.findUnique({ where: { name: input.name } });
+    const nameTaken = await prisma.product.findFirst({ where: { name: input.name } });
     if (nameTaken) throw AppError.conflict('A product with this name already exists', 'NAME_TAKEN');
   }
 

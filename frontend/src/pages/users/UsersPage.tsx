@@ -19,6 +19,8 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { Badge } from '@/components/ui/Badge';
 import { Pagination } from '@/components/ui/Pagination';
+import { companySelection } from '@/lib/companySelection';
+import { useIsPlatformAdmin } from '@/hooks/useCompanySelection';
 import { userService, listRoles, listPermissions, getUserAccess, assignUserRole, removeUserRole } from '@/services/user.service';
 import { getErrorMessage } from '@/lib/apiClient';
 import { useAuth } from '@/hooks/useAuth';
@@ -69,10 +71,14 @@ export default function UsersPage() {
   const [accessTarget, setAccessTarget] = useState<User | null>(null);
 
   const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ['users', page],
+    // The company in the key: a SUPER_ADMIN switching company sees that company's users.
+    queryKey: ['users', page, companySelection.get()],
     queryFn: () => userService.list({ page, limit: 15 }),
   });
-  const { data: roles } = useQuery({ queryKey: ['roles'], queryFn: listRoles });
+  const { data: allRoles } = useQuery({ queryKey: ['roles'], queryFn: listRoles });
+  const isPlatformAdmin = useIsPlatformAdmin();
+  // Only the system administrator hands out full access; inside a company, people are managers or staff.
+  const roles = isPlatformAdmin ? allRoles : allRoles?.filter((r) => r.name !== 'SUPER_ADMIN');
 
   const createMutation = useMutation({
     mutationFn: (values: CreateValues) => userService.create(values),
@@ -119,6 +125,9 @@ export default function UsersPage() {
         </div>
       ),
     },
+    ...(isPlatformAdmin && !companySelection.get()
+      ? [{ header: 'Company', accessor: (u: User) => (u.company ? u.company.name || u.company.email : <span className="text-slate-400">System admin</span>) }]
+      : []),
     {
       header: 'Role',
       accessor: (u) => <Badge tone={roleTone[u.role.name as BuiltInRoleName] ?? 'slate'}>{u.role.name.replace(/_/g, ' ')}</Badge>,

@@ -3,6 +3,7 @@ import { prisma, createTestUser, uniqueSuffix } from './helpers';
 import { createRole, setRolePermissions } from '../services/role.service';
 import { assignRole, createUser, deleteUser, setPermissionOverride, updateUser } from '../services/user.service';
 import { WILDCARD_PERMISSION } from '../constants/roles';
+import { runWithTenant, testFallbackCompany } from '../config/tenant';
 
 // Someone trusted with user/role management but NOT full access must not be able to reach full
 // access - neither for themselves nor for anyone else - nor touch an account that already has it.
@@ -44,9 +45,11 @@ describe('privilege escalation guards', () => {
   });
 
   it('a delegate can still create an ordinary user', async () => {
-    const user = await createUser(newUser('STAFF'), delegateId);
+    // Ordinary users always belong to a company - inside one, as a manager's request would be.
+    const user = await runWithTenant({ companyId: testFallbackCompany() }, () => createUser(newUser('STAFF'), delegateId));
     createdUserIds.push(user.id);
     expect(user.email).toContain('esc-new-');
+    expect(user.companyId).toBe(testFallbackCompany());
   });
 
   it('a delegate cannot promote someone to SUPER_ADMIN, by primary or additional role', async () => {

@@ -1,4 +1,5 @@
 import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
+import { companySelection } from './companySelection';
 
 const ACCESS_TOKEN_KEY = 'rsm_access_token';
 const REFRESH_TOKEN_KEY = 'rsm_refresh_token';
@@ -19,6 +20,7 @@ export const tokenStorage = {
   clear: () => {
     localStorage.removeItem(ACCESS_TOKEN_KEY);
     localStorage.removeItem(REFRESH_TOKEN_KEY);
+    companySelection.set(null);
   },
 };
 
@@ -31,6 +33,10 @@ apiClient.interceptors.request.use((config) => {
   const token = tokenStorage.getAccessToken();
   if (token && config.headers) {
     config.headers.Authorization = `Bearer ${token}`;
+  }
+  const companyId = companySelection.get();
+  if (companyId && config.headers) {
+    config.headers['X-Company-Id'] = companyId;
   }
   return config;
 });

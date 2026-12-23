@@ -35,6 +35,7 @@ const ExpensesPage = lazy(() => import('@/pages/expenses/ExpensesPage'));
 const MyPaymentsPage = lazy(() => import('@/pages/expenses/MyPaymentsPage'));
 
 const UsersPage = lazy(() => import('@/pages/users/UsersPage'));
+const CompaniesPage = lazy(() => import('@/pages/companies/CompaniesPage'));
 const RolesPage = lazy(() => import('@/pages/roles/RolesPage'));
 const AuditLogsPage = lazy(() => import('@/pages/audit-logs/AuditLogsPage'));
 
@@ -118,6 +119,9 @@ function App() {
               <Route path="/my-payments" element={<MyPaymentsPage />} />
             </Route>
 
+            <Route element={<PermissionRoute roles={['SUPER_ADMIN']} />}>
+              <Route path="/companies" element={<CompaniesPage />} />
+            </Route>
             <Route element={<PermissionRoute permission="users.read" />}>
               <Route path="/users" element={<UsersPage />} />
             </Route>

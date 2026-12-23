@@ -123,8 +123,69 @@ enum UserStatus {
   SUSPENDED
 }
 
+enum CompanyStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+/// One customer business using the system. Every business record belongs to exactly one company;
+/// the API scopes every query to the signed-in user's company (see config/database.ts).
+/// A SUPER_ADMIN has no company and manages all of them.
+model Company {
+  id        String        @id @default(uuid())
+  name      String?
+  email     String        @unique
+  phone     String?
+  address   String?
+  tin       String?
+  currency  String?
+  logo      String? /// small image as a data: URL
+  status    CompanyStatus @default(ACTIVE)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  categories              Category[]
+  units                   Unit[]
+  products                Product[]
+  warehouses              Warehouse[]
+  inventories             Inventory[]
+  inventoryBatchs         InventoryBatch[]
+  stockMovements          StockMovement[]
+  stockAdjustments        StockAdjustment[]
+  productions             Production[]
+  productionMaterials     ProductionMaterial[]
+  suppliers               Supplier[]
+  productPurchaseUnits    ProductPurchaseUnit[]
+  purchases               Purchase[]
+  purchaseItems           PurchaseItem[]
+  purchaseItemAllocations PurchaseItemAllocation[]
+  requisitions            Requisition[]
+  requisitionItems        RequisitionItem[]
+  requisitionIssues       RequisitionIssue[]
+  goodsReceipts           GoodsReceipt[]
+  goodsReceiptItems       GoodsReceiptItem[]
+  purchaseReturns         PurchaseReturn[]
+  returnItems             ReturnItem[]
+  wastages                Wastage[]
+  wastageItems            WastageItem[]
+  recipes                 Recipe[]
+  recipeIngredients       RecipeIngredient[]
+  menuItems               MenuItem[]
+  sales                   Sale[]
+  saleItems               SaleItem[]
+  payments                Payment[]
+  expenses                Expense[]
+  users                   User[]
+  auditLogs               AuditLog[]
+  notifications           Notification[]
+
+  @@map("companies")
+}
+
 model User {
   id                   String     @id @default(uuid())
+  companyId            String?
+  company              Company?   @relation(fields: [companyId], references: [id])
   firstName            String
   lastName             String
   email                String     @unique
@@ -174,6 +235,7 @@ model User {
 
   @@index([roleId])
   @@index([managerId])
+  @@index([companyId])
   @@map("users")
 }
 
@@ -183,20 +245,26 @@ model User {
 
 model Category {
   id          String    @id @default(uuid())
-  name        String    @unique
+  companyId   String    @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company     Company   @relation(fields: [companyId], references: [id])
+  name        String
   description String?
   isActive    Boolean   @default(true)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   products    Product[]
 
+  @@unique([companyId, name])
+  @@index([companyId])
   @@map("categories")
 }
 
 model Unit {
   id           String    @id @default(uuid())
-  name         String    @unique // e.g. Kilogram
-  abbreviation String    @unique // e.g. KG
+  companyId    String    @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company      Company   @relation(fields: [companyId], references: [id])
+  name         String // e.g. Kilogram
+  abbreviation String // e.g. KG
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   products     Product[]
@@ -207,6 +275,9 @@ model Unit {
   purchaseItems        PurchaseItem[]
   saleItems            SaleItem[]
 
+  @@unique([companyId, name])
+  @@unique([companyId, abbreviation])
+  @@index([companyId])
   @@map("units")
 }
 
@@ -227,7 +298,9 @@ enum ProductType {
 
 model Product {
   id            String       @id @default(uuid())
-  name          String       @unique
+  companyId     String       @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company       Company      @relation(fields: [companyId], references: [id])
+  name          String
   description   String?
   categoryId    String
   unitId        String
@@ -275,10 +348,12 @@ model Product {
   GoodsReceiptItem   GoodsReceiptItem[]
   saleItems          SaleItem[]
 
+  @@unique([companyId, name])
   @@index([categoryId])
   @@index([unitId])
   @@index([isActive])
   @@index([type])
+  @@index([companyId])
   @@map("products")
 }
 
@@ -288,7 +363,9 @@ model Product {
 
 model Warehouse {
   id        String   @id @default(uuid())
-  name      String   @unique
+  companyId String   @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company   Company  @relation(fields: [companyId], references: [id])
+  name      String
   location  String?
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
@@ -309,6 +386,8 @@ model Warehouse {
   goodsReceipts           GoodsReceipt[]
   purchaseReturns         PurchaseReturn[]
 
+  @@unique([companyId, name])
+  @@index([companyId])
   @@map("warehouses")
 }
 
@@ -317,6 +396,8 @@ model Warehouse {
 // different expiry dates, so per-batch detail lives in InventoryBatch instead.
 model Inventory {
   id          String   @id @default(uuid())
+  companyId   String   @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company     Company  @relation(fields: [companyId], references: [id])
   productId   String
   warehouseId String
   quantity    Decimal  @default(0) @db.Decimal(14, 3)
@@ -330,6 +411,7 @@ model Inventory {
 
   @@unique([productId, warehouseId])
   @@index([warehouseId])
+  @@index([companyId])
   @@map("inventories")
 }
 
@@ -340,6 +422,8 @@ model Inventory {
 // received before this feature existed, simply have expiryDate = null.
 model InventoryBatch {
   id                 String    @id @default(uuid())
+  companyId          String    @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company            Company   @relation(fields: [companyId], references: [id])
   productId          String
   warehouseId        String
   quantity           Decimal   @db.Decimal(14, 3)
@@ -360,6 +444,7 @@ model InventoryBatch {
   @@index([productId, warehouseId, quantity])
   @@index([goodsReceiptItemId])
   @@index([expiryDate])
+  @@index([companyId])
   @@map("inventory_batches")
 }
 
@@ -397,6 +482,8 @@ enum ReferenceType {
 
 model StockMovement {
   id               String            @id @default(uuid())
+  companyId        String            @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company          Company           @relation(fields: [companyId], references: [id])
   productId        String
   warehouseId      String
   type             StockMovementType
@@ -419,6 +506,7 @@ model StockMovement {
   @@index([type])
   @@index([referenceType, referenceId])
   @@index([createdAt])
+  @@index([companyId])
   @@map("stock_movements")
 }
 
@@ -429,6 +517,8 @@ enum AdjustmentType {
 
 model StockAdjustment {
   id          String         @id @default(uuid())
+  companyId   String         @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company     Company        @relation(fields: [companyId], references: [id])
   productId   String
   warehouseId String
   type        AdjustmentType
@@ -444,6 +534,7 @@ model StockAdjustment {
 
   @@index([productId])
   @@index([warehouseId])
+  @@index([companyId])
   @@map("stock_adjustments")
 }
 
@@ -464,7 +555,9 @@ enum ProductionStatus {
 // Purchase stays PENDING until received - reuses that same two-step shape rather than a new one.
 model Production {
   id                     String           @id @default(uuid())
-  productionNumber       String           @unique
+  companyId              String           @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company                Company          @relation(fields: [companyId], references: [id])
+  productionNumber       String
   finishedProductId      String
   plannedQuantity        Decimal          @db.Decimal(14, 3)
   actualQuantity         Decimal?         @db.Decimal(14, 3)
@@ -486,14 +579,18 @@ model Production {
   createdBy            User                 @relation("ProductionCreatedBy", fields: [createdById], references: [id])
   materials            ProductionMaterial[]
 
+  @@unique([companyId, productionNumber])
   @@index([finishedProductId])
   @@index([status])
   @@index([createdAt])
+  @@index([companyId])
   @@map("productions")
 }
 
 model ProductionMaterial {
   id           String  @id @default(uuid())
+  companyId    String  @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company      Company @relation(fields: [companyId], references: [id])
   productionId String
   productId    String
   // Which warehouse THIS material is actually consumed from - independent of the parent
@@ -513,6 +610,7 @@ model ProductionMaterial {
   @@index([productionId])
   @@index([productId])
   @@index([warehouseId])
+  @@index([companyId])
   @@map("production_materials")
 }
 
@@ -522,6 +620,8 @@ model ProductionMaterial {
 
 model Supplier {
   id            String           @id @default(uuid())
+  companyId     String           @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company       Company          @relation(fields: [companyId], references: [id])
   name          String
   contactPerson String?
   email         String?
@@ -534,6 +634,7 @@ model Supplier {
   goodsReceipts GoodsReceipt[]
   returns       PurchaseReturn[]
 
+  @@index([companyId])
   @@map("suppliers")
 }
 
@@ -545,6 +646,8 @@ model Supplier {
 // PurchaseItem.purchaseUnitId.
 model ProductPurchaseUnit {
   id               String   @id @default(uuid())
+  companyId        String   @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company          Company  @relation(fields: [companyId], references: [id])
   productId        String
   unitId           String
   // How many of Product's base unit one of this purchase unit equals, e.g. 30 for "1 Tray = 30
@@ -560,6 +663,7 @@ model ProductPurchaseUnit {
   unit    Unit    @relation(fields: [unitId], references: [id])
 
   @@unique([productId, unitId])
+  @@index([companyId])
   @@map("product_purchase_units")
 }
 
@@ -577,7 +681,9 @@ enum PurchaseStatus {
 
 model Purchase {
   id             String         @id @default(uuid())
-  purchaseNumber String         @unique
+  companyId      String         @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company        Company        @relation(fields: [companyId], references: [id])
+  purchaseNumber String
   supplierId     String
   warehouseId    String
   invoiceNumber  String?
@@ -606,14 +712,18 @@ model Purchase {
   returns       PurchaseReturn[]
   payments      Payment[]
 
+  @@unique([companyId, purchaseNumber])
   @@index([supplierId])
   @@index([warehouseId])
   @@index([status])
+  @@index([companyId])
   @@map("purchases")
 }
 
 model PurchaseItem {
   id          String   @id @default(uuid())
+  companyId   String   @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company     Company  @relation(fields: [companyId], references: [id])
   purchaseId  String
   productId   String
   // Always in the product's BASE/STOCK unit (Product.unitId) - the single quantity every
@@ -666,6 +776,7 @@ model PurchaseItem {
   @@index([purchaseId])
   @@index([productId])
   @@index([requisitionItemId])
+  @@index([companyId])
   @@map("purchase_items")
 }
 
@@ -678,6 +789,8 @@ model PurchaseItem {
 // requester traceability or duplicating PO lines.
 model PurchaseItemAllocation {
   id                String   @id @default(uuid())
+  companyId         String   @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company           Company  @relation(fields: [companyId], references: [id])
   purchaseItemId    String
   requisitionItemId String
   // Portion of the parent PurchaseItem.quantity (base/stock unit) attributed to this requisition
@@ -690,6 +803,7 @@ model PurchaseItemAllocation {
 
   @@unique([purchaseItemId, requisitionItemId])
   @@index([requisitionItemId])
+  @@index([companyId])
   @@map("purchase_item_allocations")
 }
 
@@ -716,7 +830,9 @@ enum RequisitionStatus {
 
 model Requisition {
   id                String            @id @default(uuid())
-  requisitionNumber String            @unique
+  companyId         String            @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company           Company           @relation(fields: [companyId], references: [id])
+  requisitionNumber String
   requestedById     String
   warehouseId       String
   status            RequisitionStatus @default(DRAFT)
@@ -734,14 +850,18 @@ model Requisition {
   warehouse   Warehouse         @relation(fields: [warehouseId], references: [id])
   items       RequisitionItem[]
 
+  @@unique([companyId, requisitionNumber])
   @@index([status])
   @@index([requestedById])
   @@index([warehouseId])
+  @@index([companyId])
   @@map("requisitions")
 }
 
 model RequisitionItem {
   id            String   @id @default(uuid())
+  companyId     String   @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company       Company  @relation(fields: [companyId], references: [id])
   requisitionId String
   productId     String
   // Requested quantity, always in the product's base/stock unit.
@@ -764,6 +884,7 @@ model RequisitionItem {
 
   @@index([requisitionId])
   @@index([productId])
+  @@index([companyId])
   @@map("requisition_items")
 }
 
@@ -777,6 +898,8 @@ enum RequisitionIssueMode {
 
 model RequisitionIssue {
   id                String               @id @default(uuid())
+  companyId         String               @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company           Company              @relation(fields: [companyId], references: [id])
   requisitionItemId String
   fromWarehouseId   String
   mode              RequisitionIssueMode
@@ -791,6 +914,7 @@ model RequisitionIssue {
   issuedBy        User            @relation("RequisitionIssuedBy", fields: [issuedById], references: [id])
 
   @@index([requisitionItemId])
+  @@index([companyId])
   @@map("requisition_issues")
 }
 
@@ -806,7 +930,9 @@ enum GrnStatus {
 
 model GoodsReceipt {
   id            String    @id @default(uuid())
-  grnNumber     String    @unique
+  companyId     String    @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company       Company   @relation(fields: [companyId], references: [id])
+  grnNumber     String
   purchaseId    String
   warehouseId   String
   supplierId    String
@@ -829,14 +955,18 @@ model GoodsReceipt {
   cancelledBy User?              @relation("GoodsReceiptCancelledBy", fields: [cancelledById], references: [id])
   items       GoodsReceiptItem[]
 
+  @@unique([companyId, grnNumber])
   @@index([purchaseId])
   @@index([warehouseId])
   @@index([status])
+  @@index([companyId])
   @@map("goods_receipts")
 }
 
 model GoodsReceiptItem {
   id             String    @id @default(uuid())
+  companyId      String    @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company        Company   @relation(fields: [companyId], references: [id])
   goodsReceiptId String
   purchaseItemId String
   productId      String
@@ -857,6 +987,7 @@ model GoodsReceiptItem {
 
   @@index([goodsReceiptId])
   @@index([purchaseItemId])
+  @@index([companyId])
   @@map("goods_receipt_items")
 }
 
@@ -881,7 +1012,9 @@ enum ReturnReason {
 
 model PurchaseReturn {
   id            String               @id @default(uuid())
-  returnNumber  String               @unique
+  companyId     String               @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company       Company              @relation(fields: [companyId], references: [id])
+  returnNumber  String
   purchaseId    String
   supplierId    String
   warehouseId   String
@@ -901,13 +1034,17 @@ model PurchaseReturn {
   approvedBy  User?        @relation("PurchaseReturnApprovedBy", fields: [approvedById], references: [id])
   items       ReturnItem[]
 
+  @@unique([companyId, returnNumber])
   @@index([purchaseId])
   @@index([status])
+  @@index([companyId])
   @@map("purchase_returns")
 }
 
 model ReturnItem {
   id                 String       @id @default(uuid())
+  companyId          String       @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company            Company      @relation(fields: [companyId], references: [id])
   returnId           String
   goodsReceiptItemId String
   productId          String
@@ -922,6 +1059,7 @@ model ReturnItem {
 
   @@index([returnId])
   @@index([goodsReceiptItemId])
+  @@index([companyId])
   @@map("return_items")
 }
 
@@ -946,7 +1084,9 @@ enum WastageStatus {
 
 model Wastage {
   id            String        @id @default(uuid())
-  wastageNumber String        @unique
+  companyId     String        @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company       Company       @relation(fields: [companyId], references: [id])
+  wastageNumber String
   warehouseId   String
   reason        WastageReason
   status        WastageStatus @default(PENDING)
@@ -962,13 +1102,17 @@ model Wastage {
   approvedBy User?         @relation("WastageApprovedBy", fields: [approvedById], references: [id])
   items      WastageItem[]
 
+  @@unique([companyId, wastageNumber])
   @@index([warehouseId])
   @@index([status])
+  @@index([companyId])
   @@map("wastages")
 }
 
 model WastageItem {
   id        String  @id @default(uuid())
+  companyId String  @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company   Company @relation(fields: [companyId], references: [id])
   wastageId String
   productId String
   quantity  Decimal @db.Decimal(14, 3)
@@ -979,6 +1123,7 @@ model WastageItem {
 
   @@index([wastageId])
   @@index([productId])
+  @@index([companyId])
   @@map("wastage_items")
 }
 
@@ -988,6 +1133,8 @@ model WastageItem {
 
 model Recipe {
   id                String   @id @default(uuid())
+  companyId         String   @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company           Company  @relation(fields: [companyId], references: [id])
   name              String
   description       String?
   menuItemId        String?  @unique
@@ -1003,11 +1150,14 @@ model Recipe {
   finishedProduct Product?           @relation("ProductFinishedRecipe", fields: [finishedProductId], references: [id])
   ingredients     RecipeIngredient[]
 
+  @@index([companyId])
   @@map("recipes")
 }
 
 model RecipeIngredient {
   id        String  @id @default(uuid())
+  companyId String  @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company   Company @relation(fields: [companyId], references: [id])
   recipeId  String
   productId String
   quantity  Decimal @db.Decimal(14, 3) // quantity of product's unit per 1 unit of whatever the parent Recipe is linked to (1 menu item sold, or 1 unit of the linked finished product produced)
@@ -1016,11 +1166,14 @@ model RecipeIngredient {
   product Product @relation(fields: [productId], references: [id])
 
   @@unique([recipeId, productId])
+  @@index([companyId])
   @@map("recipe_ingredients")
 }
 
 model MenuItem {
   id              String   @id @default(uuid())
+  companyId       String   @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company         Company  @relation(fields: [companyId], references: [id])
   name            String
   description     String?
   price           Decimal  @db.Decimal(14, 2)
@@ -1041,6 +1194,7 @@ model MenuItem {
   recipe        Recipe?
   saleItems     SaleItem[]
 
+  @@index([companyId])
   @@map("menu_items")
 }
 
@@ -1065,7 +1219,9 @@ enum SaleSource {
 
 model Sale {
   id            String        @id @default(uuid())
-  saleNumber    String        @unique
+  companyId     String        @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company       Company       @relation(fields: [companyId], references: [id])
+  saleNumber    String
   warehouseId   String
   subtotal      Decimal       @default(0) @db.Decimal(14, 2)
   discount      Decimal       @default(0) @db.Decimal(14, 2)
@@ -1095,19 +1251,23 @@ model Sale {
   items       SaleItem[]
   payments    Payment[]
 
+  @@unique([companyId, saleNumber])
   @@index([warehouseId])
   @@index([status])
   @@index([createdAt])
   @@index([customerId])
+  @@index([companyId])
   @@map("sales")
 }
 
 model SaleItem {
-  id         String  @id @default(uuid())
-  saleId     String
+  id               String  @id @default(uuid())
+  companyId        String  @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company          Company @relation(fields: [companyId], references: [id])
+  saleId           String
   // Sales made before direct product selling point at a MenuItem; new ones at a Product.
-  menuItemId String?
-  productId  String?
+  menuItemId       String?
+  productId        String?
   // Quantity in the unit it was sold in (unitId); quantity x conversionFactor = base-unit stock.
   quantity         Decimal @db.Decimal(14, 3)
   unitId           String?
@@ -1127,12 +1287,15 @@ model SaleItem {
   @@index([saleId])
   @@index([menuItemId])
   @@index([productId])
+  @@index([companyId])
   @@map("sale_items")
 }
 
 // Money actually received from a customer (saleId) or paid to a vendor (purchaseId).
 model Payment {
   id          String        @id @default(uuid())
+  companyId   String        @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company     Company       @relation(fields: [companyId], references: [id])
   saleId      String?
   purchaseId  String?
   amount      Decimal       @db.Decimal(14, 2)
@@ -1148,6 +1311,7 @@ model Payment {
   @@index([saleId])
   @@index([purchaseId])
   @@index([createdAt])
+  @@index([companyId])
   @@map("payments")
 }
 
@@ -1157,6 +1321,8 @@ model Payment {
 
 model AuditLog {
   id        String   @id @default(uuid())
+  companyId String?
+  company   Company? @relation(fields: [companyId], references: [id])
   userId    String?
   action    String
   entity    String
@@ -1173,6 +1339,7 @@ model AuditLog {
   @@index([entity, entityId])
   @@index([action])
   @@index([createdAt])
+  @@index([companyId])
   @@map("audit_logs")
 }
 
@@ -1186,6 +1353,8 @@ enum NotificationType {
 
 model Notification {
   id        String           @id @default(uuid())
+  companyId String?
+  company   Company?         @relation(fields: [companyId], references: [id])
   userId    String
   type      NotificationType
   title     String
@@ -1198,6 +1367,7 @@ model Notification {
 
   @@index([userId])
   @@index([isRead])
+  @@index([companyId])
   @@map("notifications")
 }
 
@@ -1228,7 +1398,9 @@ enum ExpenseStatus {
 // `recipientName` is a free-text payee (utility company, landlord, vendor, etc.).
 model Expense {
   id              String          @id @default(uuid())
-  expenseNumber   String          @unique
+  companyId       String          @default(dbgenerated("current_setting('app.company_id'::text, true)"))
+  company         Company         @relation(fields: [companyId], references: [id])
+  expenseNumber   String
   category        ExpenseCategory
   recipientUserId String?
   recipientName   String?
@@ -1242,8 +1414,10 @@ model Expense {
   recipientUser User? @relation("ExpenseRecipient", fields: [recipientUserId], references: [id])
   createdBy     User  @relation("ExpenseCreatedBy", fields: [createdById], references: [id])
 
+  @@unique([companyId, expenseNumber])
   @@index([category])
   @@index([createdAt])
   @@index([recipientUserId])
+  @@index([companyId])
   @@map("expenses")
 }
