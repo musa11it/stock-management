@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { assertOwnRecords } from './companyRefs';
 import { prisma } from '../config/database';
 import { AppError } from '../errors/AppError';
 import { resolvePagination, buildMeta } from '../utils/pagination';
@@ -34,6 +35,11 @@ export async function getRecipeById(id: string) {
   return recipe;
 }
 
+async function assertRecipeLinks(input: { menuItemId?: string | null; finishedProductId?: string | null; ingredients?: RecipeIngredientInput[] }) {
+  await assertOwnRecords(prisma, 'menuItem', [input.menuItemId], 'Menu item');
+  await assertOwnRecords(prisma, 'product', [input.finishedProductId, ...(input.ingredients ?? []).map((i) => i.productId)], 'Product');
+}
+
 export async function createRecipe(
   input: {
     name: string;
@@ -44,6 +50,7 @@ export async function createRecipe(
   },
   actorId: string,
 ) {
+  await assertRecipeLinks(input);
   const recipe = await prisma.recipe.create({
     data: {
       name: input.name,
@@ -70,6 +77,7 @@ export async function updateRecipe(
   actorId: string,
 ) {
   const existing = await getRecipeById(id);
+  await assertRecipeLinks(input);
 
   const recipe = await prisma.$transaction(async (tx) => {
     if (input.ingredients) {

@@ -26,6 +26,7 @@ import { getErrorMessage } from '@/lib/apiClient';
 import type { Purchase, PurchaseStatus, Product } from '@/types';
 import { useProductAssignments, filterProductsForWarehouse } from '@/hooks/useProductAssignments';
 import { date, money } from '@/lib/format';
+import { useAuth } from '@/hooks/useAuth';
 
 const statusTone: Record<PurchaseStatus, 'slate' | 'amber' | 'green' | 'blue' | 'red' | 'purple'> = {
   DRAFT: 'slate',
@@ -50,7 +51,8 @@ const itemSchema = z.object({
 
 const schema = z.object({
   supplierId: z.string().uuid('Select a supplier'),
-  warehouseId: z.string().uuid('Select a warehouse'),
+  // Optional: chosen automatically (Main Store) unless the company has several warehouses.
+  warehouseId: z.string().optional(),
   invoiceNumber: z.string().optional(),
   tax: z.coerce.number().min(0).default(0),
   discount: z.coerce.number().min(0).default(0),
@@ -79,6 +81,7 @@ export default function PurchasesPage() {
     mutationFn: (values: FormValues) =>
       purchaseCrud.create({
         ...values,
+        warehouseId: values.warehouseId || undefined,
         items: values.items.map((item) => ({ ...item, purchaseUnitId: item.purchaseUnitId || undefined })),
       }),
     onSuccess: () => {
@@ -168,6 +171,8 @@ export default function PurchasesPage() {
   );
 }
 
+const NEW_VENDOR = '__new_vendor__';
+
 function CreatePurchaseModal({
   suppliers,
   warehouses,
@@ -196,6 +201,31 @@ function CreatePurchaseModal({
   });
   const { fields, append, remove } = useFieldArray({ control, name: 'items' });
   const items = watch('items');
+
+  // The warehouse is preselected (Main Store), so a single-warehouse company never has to choose.
+  useEffect(() => {
+    if (watch('warehouseId') || warehouses.length === 0) return;
+    setValue('warehouseId', (warehouses.find((w) => w.name === 'Main Store') ?? warehouses[0]).id);
+  }, [warehouses, setValue, watch]);
+
+  // "+ Add vendor" right in the vendor list.
+  const queryClient = useQueryClient();
+  const { hasPermission } = useAuth();
+  const [addingVendor, setAddingVendor] = useState(false);
+  const [vendorName, setVendorName] = useState('');
+  const [vendorPhone, setVendorPhone] = useState('');
+  const addVendor = useMutation({
+    mutationFn: () => supplierService.create({ name: vendorName.trim(), phone: vendorPhone.trim() || undefined }),
+    onSuccess: async (created) => {
+      await queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+      setValue('supplierId', created.id, { shouldValidate: true });
+      setAddingVendor(false);
+      setVendorName('');
+      setVendorPhone('');
+      toast.success(`Vendor "${created.name}" added`);
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
   const subtotal = items?.reduce((sum, i) => sum + (Number(i.quantity) || 0) * (Number(i.unitCost) || 0), 0) ?? 0;
   const tax = Number(watch('tax')) || 0;
   const discount = Number(watch('discount')) || 0;
@@ -204,7 +234,7 @@ function CreatePurchaseModal({
   const warehouseId = watch('warehouseId');
   // A purchase can establish a product's first assignment to a warehouse, so products never
   // stocked anywhere yet stay selectable alongside ones already assigned to this warehouse.
-  const productOptions = filterProductsForWarehouse(products, warehouseId, assignments, true);
+  const productOptions = filterProductsForWarehouse(products, warehouseId ?? '', assignments, true);
 
   useEffect(() => {
     items?.forEach((item, index) => {
@@ -233,23 +263,54 @@ function CreatePurchaseModal({
       }
     >
       <form id="purchase-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
-          <Select label="Vendor" error={errors.supplierId?.message} {...register('supplierId')}>
-            <option value="">Select vendor</option>
-            {suppliers.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </Select>
-          <Select label="Warehouse" error={errors.warehouseId?.message} {...register('warehouseId')}>
-            <option value="">Select warehouse</option>
-            {warehouses.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </Select>
+        <div className={warehouses.length > 1 ? 'grid gap-3 sm:grid-cols-2' : ''}>
+          <div>
+            <Select
+              label="Vendor"
+              error={errors.supplierId?.message}
+              {...register('supplierId')}
+              onChange={(e) => {
+                if (e.target.value === NEW_VENDOR) {
+                  setAddingVendor(true);
+                  return;
+                }
+                register('supplierId').onChange(e);
+              }}
+            >
+              <option value="">Select vendor</option>
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+              {hasPermission('suppliers.create') && <option value={NEW_VENDOR}>+ Add vendor</option>}
+            </Select>
+            {addingVendor && (
+              <div className="mt-2 space-y-2 rounded-lg border border-slate-200 p-2">
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <Input label="Vendor name" value={vendorName} onChange={(e) => setVendorName(e.target.value)} />
+                  <Input label="Phone (optional)" type="tel" value={vendorPhone} onChange={(e) => setVendorPhone(e.target.value)} />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setAddingVendor(false)}>
+                    Cancel
+                  </Button>
+                  <Button type="button" size="sm" isLoading={addVendor.isPending} disabled={!vendorName.trim()} onClick={() => addVendor.mutate()}>
+                    Add vendor
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+          {warehouses.length > 1 && (
+            <Select label="Warehouse" error={errors.warehouseId?.message} {...register('warehouseId')}>
+              {warehouses.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+            </Select>
+          )}
         </div>
         <Input label="Invoice number (optional)" error={errors.invoiceNumber?.message} {...register('invoiceNumber')} />
 

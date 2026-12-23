@@ -86,6 +86,8 @@ export interface ProductPurchaseUnit {
 export interface Product {
   id: string;
   name: string;
+  /** The company's own type, used instead of `type` (see backend schema). */
+  customType?: string | null;
   description?: string | null;
   categoryId: string;
   unitId: string;

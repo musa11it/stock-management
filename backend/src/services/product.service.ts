@@ -90,9 +90,11 @@ export async function getProductById(id: string) {
 export interface CreateProductInput {
   name: string;
   description?: string;
-  categoryId: string;
+  /** Optional: defaults to the company's "General" category (created on first use). */
+  categoryId?: string;
   unitId: string;
   type?: ProductType;
+  customType?: string | null;
   minimumStock?: number;
   maximumStock?: number;
   costPrice?: number;
@@ -104,7 +106,16 @@ export interface CreateProductInput {
   purchaseUnits?: PurchaseUnitInput[];
 }
 
-export async function createProduct(input: CreateProductInput, actorId: string) {
+const DEFAULT_CATEGORY_NAME = 'General';
+
+async function defaultCategoryId(): Promise<string> {
+  const existing = await prisma.category.findFirst({ where: { name: DEFAULT_CATEGORY_NAME } });
+  if (existing) return existing.id;
+  return (await prisma.category.create({ data: { name: DEFAULT_CATEGORY_NAME, description: 'Products added without a category' } })).id;
+}
+
+export async function createProduct(rawInput: CreateProductInput, actorId: string) {
+  const input = { ...rawInput, categoryId: rawInput.categoryId || (await defaultCategoryId()) };
   const { purchaseUnits, ...rest } = input;
   const [category, unit, existing] = await Promise.all([
     prisma.category.findUnique({ where: { id: input.categoryId } }),
@@ -125,6 +136,7 @@ export async function createProduct(input: CreateProductInput, actorId: string) 
   // product - but shelf life itself only makes sense for perishables, so a non-perishable
   // product never carries one, regardless of what was submitted.
   const data = { ...rest, shelfLifeDays: input.isPerishable ? input.shelfLifeDays ?? null : null };
+  Object.assign(data, typeFields(input.type, input.customType));
 
   const product = await prisma.$transaction(async (tx) => {
     const created = await tx.product.create({ data });
@@ -137,12 +149,35 @@ export async function createProduct(input: CreateProductInput, actorId: string) 
   return product;
 }
 
+/**
+ * A product has either one of the built-in types or the company's own custom type, never both.
+ * Returns only the fields the input touches (undefined = leave as is).
+ */
+function typeFields(type: ProductType | null | undefined, customType: string | null | undefined) {
+  const custom = customType === undefined ? undefined : customType?.trim() || null;
+  if (custom) return { type: null, customType: custom };
+  if (type) return { type, customType: null };
+  return { ...(type === null ? { type: null } : {}), ...(custom === null ? { customType: null } : {}) };
+}
+
+/** The custom product types this company already uses, for the product form's type list. */
+export async function listCustomProductTypes(): Promise<string[]> {
+  const rows = await prisma.product.findMany({
+    where: { customType: { not: null } },
+    distinct: ['customType'],
+    select: { customType: true },
+    orderBy: { customType: 'asc' },
+  });
+  return rows.map((r) => r.customType!).filter(Boolean);
+}
+
 export interface UpdateProductInput {
   name?: string;
   description?: string;
   categoryId?: string;
   unitId?: string;
   type?: ProductType | null;
+  customType?: string | null;
   minimumStock?: number;
   maximumStock?: number;
   costPrice?: number;
@@ -177,7 +212,7 @@ export async function updateProduct(id: string, input: UpdateProductInput, actor
   }
 
   const product = await prisma.$transaction(async (tx) => {
-    await tx.product.update({ where: { id }, data: { ...rest, shelfLifeDays } });
+    await tx.product.update({ where: { id }, data: { ...rest, shelfLifeDays, ...typeFields(input.type, input.customType) } });
     // undefined = leave the existing purchase units untouched (e.g. a PATCH that only changes
     // costPrice); an explicit array, empty or not, replaces them entirely - same optionality as
     // Purchase.items in purchase.service.ts's updatePurchase.

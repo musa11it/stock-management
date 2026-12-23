@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm, useFieldArray } from 'react-hook-form';
 import { formResolver } from '@/lib/zodForm';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Plus, Pencil, Trash2, Package, Search } from 'lucide-react';
+import { Plus, Pencil, Trash2, Package, Search, ChevronDown } from 'lucide-react';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Can } from '@/components/common/Can';
 import { Card } from '@/components/ui/Card';
@@ -20,7 +20,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { Badge } from '@/components/ui/Badge';
 import { Pagination } from '@/components/ui/Pagination';
-import { productService, categoryService, unitService } from '@/services/catalog.service';
+import { productService, categoryService, unitService, listProductTypes } from '@/services/catalog.service';
 import { getErrorMessage } from '@/lib/apiClient';
 import { money, qty as formatQty } from '@/lib/format';
 import type { Product } from '@/types';
@@ -39,7 +39,8 @@ const schema = z
   .object({
     name: z.string().min(1, 'Name is required').max(200),
     description: z.string().max(2000).optional(),
-    categoryId: z.string().uuid('Select a category'),
+    // Optional: left blank, the product goes into the "General" category.
+    categoryId: z.string().optional(),
     unitId: z.string().uuid('Select a unit'),
     // Optional: products created before this classification existed stay valid unclassified -
     // but once set, it's what Production's Finished Product / Raw Material dropdowns filter on.
@@ -89,6 +90,14 @@ const schema = z
   });
 type FormValues = z.infer<typeof schema>;
 
+/** The type select holds a built-in type, "custom:<label>" for the company's own, or "" for none. */
+const CUSTOM_PREFIX = 'custom:';
+function typePayload(value: string | undefined, editing: boolean) {
+  if (value?.startsWith(CUSTOM_PREFIX)) return { customType: value.slice(CUSTOM_PREFIX.length) };
+  if (value) return { type: value as Product['type'] & string };
+  return editing ? { type: null, customType: null } : {};
+}
+
 const unitPayload = (units: FormValues['purchaseUnits']) => units?.map((u) => ({ ...u, sellingPrice: u.sellingPrice || null }));
 
 function totalQty(p: Product): number {
@@ -119,8 +128,10 @@ export default function ProductsPage() {
     mutationFn: (values: FormValues) =>
       productService.create({
         ...values,
+        categoryId: values.categoryId || undefined,
         purchaseUnits: unitPayload(values.purchaseUnits),
-        type: values.type || undefined,
+        type: undefined,
+        ...typePayload(values.type, false),
         minimumStock: values.minimumStock ?? 0,
         costPrice: values.costPrice ?? 0,
         shelfLifeDays: values.isPerishable ? values.shelfLifeDays : undefined,
@@ -128,6 +139,7 @@ export default function ProductsPage() {
     onSuccess: () => {
       toast.success('Product created successfully');
       queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['product-types'] });
       setModalState(null);
     },
     onError: (err) => toast.error(getErrorMessage(err)),
@@ -137,8 +149,10 @@ export default function ProductsPage() {
     mutationFn: ({ id, values }: { id: string; values: FormValues }) =>
       productService.update(id, {
         ...values,
+        categoryId: values.categoryId || undefined,
         purchaseUnits: unitPayload(values.purchaseUnits),
-        type: values.type || null,
+        type: undefined,
+        ...typePayload(values.type, true),
         minimumStock: values.minimumStock ?? 0,
         costPrice: values.costPrice ?? 0,
         sellingPrice: values.sellingPrice ?? null,
@@ -147,6 +161,7 @@ export default function ProductsPage() {
     onSuccess: () => {
       toast.success('Product updated successfully');
       queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['product-types'] });
       setModalState(null);
     },
     onError: (err) => toast.error(getErrorMessage(err)),
@@ -171,6 +186,12 @@ export default function ProductsPage() {
       accessor: (p) => <p className="font-medium text-slate-900">{p.name}</p>,
     },
     { header: 'Category', accessor: (p) => p.category?.name },
+    {
+      header: 'Type',
+      accessor: (p) => p.customType ?? PRODUCT_TYPES.find((t) => t.value === p.type)?.label ?? '—',
+      className: 'hidden md:table-cell',
+      headerClassName: 'hidden md:table-cell',
+    },
     { header: 'Unit', accessor: (p) => p.unit?.abbreviation },
     {
       header: 'Stock',
@@ -323,7 +344,7 @@ function ProductFormModal({
       description: product?.description ?? '',
       categoryId: product?.categoryId ?? '',
       unitId: product?.unitId ?? '',
-      type: product?.type ?? '',
+      type: product?.customType ? `${CUSTOM_PREFIX}${product.customType}` : (product?.type ?? ''),
       minimumStock: product?.minimumStock ? Number(product.minimumStock) : undefined,
       maximumStock: product?.maximumStock ? Number(product.maximumStock) : undefined,
       costPrice: product?.costPrice ? Number(product.costPrice) : undefined,
@@ -341,6 +362,32 @@ function ProductFormModal({
   const { fields: purchaseUnitFields, append: appendPurchaseUnit, remove: removePurchaseUnit } = useFieldArray({ control, name: 'purchaseUnits' });
 
   const isPerishable = watch('isPerishable');
+
+  // New products start in "Piece" so only the name is needed.
+  useEffect(() => {
+    if (product || watch('unitId')) return;
+    const piece = units.find((u) => u.abbreviation === 'PC') ?? units[0];
+    if (piece) setValue('unitId', piece.id);
+  }, [product, units, setValue, watch]);
+
+  const { data: customTypes } = useQuery({ queryKey: ['product-types'], queryFn: listProductTypes });
+  const [addedTypes, setAddedTypes] = useState<string[]>([]);
+  const [addingType, setAddingType] = useState(false);
+  const [newTypeName, setNewTypeName] = useState('');
+  const typeOptions = [...new Set([...(customTypes ?? []), ...addedTypes, ...(product?.customType ? [product.customType] : [])])].sort();
+  const addNewType = () => {
+    const name = newTypeName.trim();
+    if (!name) return;
+    setAddedTypes((all) => [...all, name]);
+    setValue('type', `${CUSTOM_PREFIX}${name}`, { shouldValidate: true });
+    setAddingType(false);
+    setNewTypeName('');
+  };
+
+  // Rarely needed fields stay folded away unless this product already uses them.
+  const [showMore, setShowMore] = useState(
+    !!product && (!!product.description || Number(product.minimumStock) > 0 || !!product.maximumStock || product.isPerishable || (product.purchaseUnits?.length ?? 0) > 0),
+  );
   const baseUnitId = watch('unitId');
   const baseUnit = units.find((u) => u.id === baseUnitId);
 
@@ -398,19 +445,58 @@ function ProductFormModal({
     >
       <form id="product-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4">
         <Input label="Name" error={errors.name?.message} {...register('name')} />
-        <Select
-          label="Product type (optional)"
-          hint="Leave unclassified unless you want to limit how Production can use it."
-          error={errors.type?.message}
-          {...register('type')}
-        >
-          <option value="">Not classified</option>
-          {PRODUCT_TYPES.map((t) => (
-            <option key={t.value} value={t.value}>
-              {t.label}
-            </option>
-          ))}
-        </Select>
+        <div>
+          <Select
+            label="Product type (optional)"
+            hint="Pick one, or add your own type."
+            error={errors.type?.message}
+            {...register('type')}
+            onChange={(e) => {
+              if (e.target.value === NEW_OPTION_VALUE) {
+                setAddingType(true);
+                return;
+              }
+              register('type').onChange(e);
+            }}
+          >
+            <option value="">Not classified</option>
+            {PRODUCT_TYPES.map((t) => (
+              <option key={t.value} value={t.value}>
+                {t.label}
+              </option>
+            ))}
+            {typeOptions.map((t) => (
+              <option key={t} value={`${CUSTOM_PREFIX}${t}`}>
+                {t}
+              </option>
+            ))}
+            <option value={NEW_OPTION_VALUE}>+ Add a type</option>
+          </Select>
+          {addingType && (
+            <div className="mt-2 flex items-end gap-2 rounded-lg border border-slate-200 p-2">
+              <Input
+                className="flex-1"
+                label="New type"
+                placeholder="e.g. Spare parts"
+                maxLength={60}
+                value={newTypeName}
+                onChange={(e) => setNewTypeName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addNewType();
+                  }
+                }}
+              />
+              <Button type="button" size="sm" disabled={!newTypeName.trim()} onClick={addNewType}>
+                Add
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setAddingType(false)}>
+                Cancel
+              </Button>
+            </div>
+          )}
+        </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <Select
@@ -425,7 +511,7 @@ function ProductFormModal({
                 register('categoryId').onChange(e);
               }}
             >
-              <option value="">Select category</option>
+              <option value="">General (default)</option>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -503,8 +589,36 @@ function ProductFormModal({
             )}
           </div>
         </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input
+            label="Cost price (optional)"
+            type="number"
+            step="0.01"
+            placeholder="0"
+            hint="Defaults to 0 if left blank."
+            error={errors.costPrice?.message}
+            {...register('costPrice')}
+          />
+          <Input
+            label="Selling price (optional)"
+            type="number"
+            step="0.01"
+            hint="Price of one base unit."
+            error={errors.sellingPrice?.message}
+            {...register('sellingPrice')}
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowMore((v) => !v)}
+          className="flex w-full items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+        >
+          More options (description, stock limits, expiry, other units)
+          <ChevronDown className={`h-4 w-4 transition-transform ${showMore ? 'rotate-180' : ''}`} />
+        </button>
+        <div className={showMore ? 'space-y-4' : 'hidden'}>
         <Textarea label="Description" rows={2} error={errors.description?.message} {...register('description')} />
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <Input
             label="Minimum stock (optional)"
             type="number"
@@ -521,24 +635,7 @@ function ProductFormModal({
             error={errors.maximumStock?.message}
             {...register('maximumStock')}
           />
-          <Input
-            label="Cost price (optional)"
-            type="number"
-            step="0.01"
-            placeholder="0"
-            hint="Defaults to 0 if left blank."
-            error={errors.costPrice?.message}
-            {...register('costPrice')}
-          />
         </div>
-        <Input
-          label="Selling price (optional)"
-          type="number"
-          step="0.01"
-          hint="Price of one base unit."
-          error={errors.sellingPrice?.message}
-          {...register('sellingPrice')}
-        />
         <div>
           <div className="flex items-center gap-2">
             <input id="isPerishable" type="checkbox" className="h-4 w-4 rounded border-slate-300" {...register('isPerishable')} />
@@ -617,6 +714,7 @@ function ProductFormModal({
               ))}
             </div>
           )}
+        </div>
         </div>
       </form>
     </Modal>

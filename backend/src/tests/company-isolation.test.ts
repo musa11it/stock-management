@@ -9,6 +9,10 @@ import { adjustStock } from '../services/stock.service';
 import { createSale } from '../services/sale.service';
 import { getDefaultWarehouseId } from '../services/warehouse.service';
 import { getUserById, listUsers, updateUser } from '../services/user.service';
+import { createSupplier } from '../services/supplier.service';
+import { createPurchase } from '../services/purchase.service';
+import { createRecipe } from '../services/recipe.service';
+import { transferStock } from '../services/stock.service';
 
 // Two companies side by side: nothing one does may be visible to, or changeable by, the other.
 describe('company isolation', () => {
@@ -20,6 +24,8 @@ describe('company isolation', () => {
   let aCategoryId: string;
   let aProductId: string;
   let aSaleId: string;
+  let aSupplierId: string;
+  let aWarehouseId: string;
 
   const inA = <T>(fn: () => Promise<T>) => runWithTenant({ companyId: a.id }, fn);
   const inB = <T>(fn: () => Promise<T>) => runWithTenant({ companyId: b.id }, fn);
@@ -40,6 +46,8 @@ describe('company isolation', () => {
       const warehouseId = await getDefaultWarehouseId();
       await adjustStock({ productId: aProductId, warehouseId, type: 'INCREASE', quantity: 10, reason: 'Opening stock', userId: aManagerId });
       aSaleId = (await createSale({ warehouseId, items: [{ productId: aProductId, quantity: 2 }] }, aManagerId)).id;
+      aSupplierId = (await createSupplier({ name: 'A Vendor' }, aManagerId)).id;
+      aWarehouseId = warehouseId;
     });
   });
 
@@ -106,6 +114,22 @@ describe('company isolation', () => {
     expect(await basePrisma.sale.count({ where: { companyId: b.id } })).toBe(0);
   });
 
+  it("cannot link another company's vendor, product or warehouse into its purchases, recipes or transfers", async () => {
+    await inB(async () => {
+      const unitId = (await prisma.unit.findFirstOrThrow({ where: { abbreviation: 'PC' } })).id;
+      const own = await createTestProduct({ categoryId: (await createCategory({ name: 'Own' }, bManagerId)).id, unitId });
+      const ownSupplier = (await createSupplier({ name: 'B Vendor' }, bManagerId)).id;
+      await expect(createPurchase({ supplierId: aSupplierId, items: [{ productId: own.id, quantity: 1, unitCost: 1 }] }, bManagerId)).rejects.toMatchObject({ code: 'INVALID_SUPPLIER' });
+      await expect(createPurchase({ supplierId: ownSupplier, warehouseId: aWarehouseId, items: [{ productId: own.id, quantity: 1, unitCost: 1 }] }, bManagerId)).rejects.toMatchObject({ code: 'INVALID_WAREHOUSE' });
+      await expect(createRecipe({ name: 'Borrowed recipe', ingredients: [{ productId: aProductId, quantity: 1 }] }, bManagerId)).rejects.toMatchObject({ code: 'INVALID_REFERENCE' });
+      const ownWarehouse = await getDefaultWarehouseId();
+      await expect(transferStock({ productId: own.id, fromWarehouseId: ownWarehouse, toWarehouseId: aWarehouseId, quantity: 1, userId: bManagerId } as never)).rejects.toBeTruthy();
+      // and the happy path still works without choosing a warehouse
+      const purchase = await createPurchase({ supplierId: ownSupplier, items: [{ productId: own.id, quantity: 2, unitCost: 5 }] }, bManagerId);
+      expect(purchase.warehouseId).toBe(ownWarehouse);
+    });
+  });
+
   it('lets two companies use the same names', async () => {
     const same = await inB(() => createCategory({ name: 'Drinks' }, bManagerId));
     expect(same.companyId).toBe(b.id);
@@ -123,12 +147,13 @@ describe('company isolation', () => {
 
   it('deletes a company with all its data only when its email is repeated exactly', async () => {
     await expect(deleteCompany(a.id, 'wrong@example.invalid', adminId)).rejects.toMatchObject({ code: 'CONFIRMATION_MISMATCH' });
+    const bCategoriesBefore = await basePrisma.category.count({ where: { companyId: b.id } });
     await deleteCompany(a.id, a.email.toUpperCase(), adminId);
     expect(await basePrisma.company.findUnique({ where: { id: a.id } })).toBeNull();
     expect(await basePrisma.product.count({ where: { companyId: a.id } })).toBe(0);
     expect(await basePrisma.saleItem.count({ where: { companyId: a.id } })).toBe(0);
     expect(await basePrisma.user.count({ where: { companyId: a.id } })).toBe(0);
     // the other company is untouched
-    expect(await basePrisma.category.count({ where: { companyId: b.id } })).toBe(1);
+    expect(await basePrisma.category.count({ where: { companyId: b.id } })).toBe(bCategoriesBefore);
   });
 });

@@ -1,4 +1,5 @@
 import { Prisma, ExpenseCategory } from '@prisma/client';
+import { assertUserInCompany } from './companyRefs';
 import { prisma } from '../config/database';
 import { AppError } from '../errors/AppError';
 import { resolvePagination, buildMeta } from '../utils/pagination';
@@ -31,6 +32,7 @@ export async function createExpense(input: CreateExpenseInput, actorId: string) 
     }
     const recipient = await prisma.user.findUnique({ where: { id: input.recipientUserId }, include: { role: true } });
     if (!recipient) throw AppError.badRequest('Selected recipient not found', 'INVALID_RECIPIENT');
+    assertUserInCompany(recipient, 'Selected recipient');
     if (recipient.role.name === 'RETAIL_USER') {
       throw AppError.badRequest('Salary payments can only be made to an existing team member account', 'INVALID_RECIPIENT_ROLE');
     }

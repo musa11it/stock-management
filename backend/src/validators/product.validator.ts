@@ -19,11 +19,13 @@ export const createProductSchema = z.object({
   body: z.object({
     name: z.string().min(1, 'Name is required').max(200),
     description: z.string().max(2000).optional(),
-    categoryId: z.string().uuid('Select a category'),
+    // Optional: a product without one goes into the company's "General" category.
+    categoryId: z.string().uuid('Select a category').optional(),
     unitId: z.string().uuid('Select a unit'),
     // Optional here (not just on update) so existing integrations/tests that don't send a type
     // keep working - the product simply stays unclassified until set from the product form.
     type: z.nativeEnum(ProductType).optional(),
+    customType: z.string().trim().max(60).nullable().optional(),
     minimumStock: z.coerce.number().min(0).default(0),
     maximumStock: z.coerce.number().min(0).optional(),
     costPrice: z.coerce.number().min(0).default(0),
@@ -55,6 +57,7 @@ export const updateProductSchema = z.object({
     categoryId: z.string().uuid('Select a category').optional(),
     unitId: z.string().uuid('Select a unit').optional(),
     type: z.nativeEnum(ProductType).nullable().optional(),
+    customType: z.string().trim().max(60).nullable().optional(),
     minimumStock: z.coerce.number().min(0).optional(),
     maximumStock: z.coerce.number().min(0).optional(),
     costPrice: z.coerce.number().min(0).optional(),

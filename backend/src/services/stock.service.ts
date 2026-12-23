@@ -1,4 +1,5 @@
 import { prisma } from '../config/database';
+import { assertOwnRecords } from './companyRefs';
 import { applyStockMovement, assertProductWarehouseAssignment } from './inventory.service';
 import { writeAuditLog } from './auditLog.service';
 import { resolvePagination, buildMeta } from '../utils/pagination';
@@ -144,6 +145,7 @@ export async function moveStockBetweenWarehouses(
   // transfer it out. The destination doesn't need a prior assignment - receiving a transfer
   // is exactly how it gets one.
   await assertProductWarehouseAssignment(tx, input.productId, input.fromWarehouseId, false);
+  await assertOwnRecords(tx, 'warehouse', [input.toWarehouseId], 'Destination warehouse');
 
   // Carry the source warehouse's existing cost basis across, so the destination's average
   // cost (and therefore its inventory value) is correct immediately, not stuck at 0.

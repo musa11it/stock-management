@@ -1,4 +1,5 @@
 import { Prisma, ReferenceType, StockMovementType } from '@prisma/client';
+import { assertOwnRecords } from './companyRefs';
 import { prisma } from '../config/database';
 import { AppError } from '../errors/AppError';
 import { resolvePagination, buildMeta } from '../utils/pagination';
@@ -24,6 +25,8 @@ export async function assertProductWarehouseAssignment(
   warehouseId: string,
   allowNewAssignment: boolean,
 ): Promise<void> {
+  await assertOwnRecords(client, 'product', [productId], 'Product');
+  await assertOwnRecords(client, 'warehouse', [warehouseId], 'Warehouse');
   const inventory = await client.inventory.findUnique({ where: { productId_warehouseId: { productId, warehouseId } } });
   if (inventory) return;
 

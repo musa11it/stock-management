@@ -24,7 +24,8 @@ const purchaseItemSchema = z.object({
 export const createPurchaseSchema = z.object({
   body: z.object({
     supplierId: z.string().uuid('Select a supplier'),
-    warehouseId: z.string().uuid('Select a warehouse'),
+    // Optional: defaults to the company's main store.
+    warehouseId: z.string().uuid('Select a warehouse').optional(),
     invoiceNumber: z.string().max(100).optional(),
     purchaseDate: z.coerce.date().optional(),
     tax: z.coerce.number().min(0, 'Cannot be negative').default(0),

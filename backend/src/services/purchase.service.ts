@@ -1,4 +1,5 @@
 import { Prisma, PurchaseStatus } from '@prisma/client';
+import { getDefaultWarehouseId } from './warehouse.service';
 import { prisma } from '../config/database';
 import { AppError } from '../errors/AppError';
 import { resolvePagination, buildMeta } from '../utils/pagination';
@@ -240,7 +241,8 @@ async function releaseRequisitionAllocations(tx: Prisma.TransactionClient, purch
 
 export interface CreatePurchaseInput {
   supplierId: string;
-  warehouseId: string;
+  /** Optional: defaults to the company's main store. */
+  warehouseId?: string;
   invoiceNumber?: string;
   purchaseDate?: Date;
   tax?: number;
@@ -286,7 +288,15 @@ export async function getPurchaseById(id: string) {
   return purchase;
 }
 
-export async function createPurchase(input: CreatePurchaseInput, actorId: string) {
+export async function createPurchase(rawInput: CreatePurchaseInput, actorId: string) {
+  const input = { ...rawInput, warehouseId: rawInput.warehouseId ?? (await getDefaultWarehouseId()) };
+  // Both must be this company's own (the queries are company-scoped).
+  const [supplier, warehouse] = await Promise.all([
+    prisma.supplier.findUnique({ where: { id: input.supplierId } }),
+    prisma.warehouse.findUnique({ where: { id: input.warehouseId } }),
+  ]);
+  if (!supplier) throw AppError.badRequest('Vendor not found', 'INVALID_SUPPLIER');
+  if (!warehouse) throw AppError.badRequest('Warehouse not found', 'INVALID_WAREHOUSE');
   const products = await prisma.product.findMany({ where: { id: { in: input.items.map((i) => i.productId) } } });
   if (products.length !== new Set(input.items.map((i) => i.productId)).size) {
     throw AppError.badRequest('One or more products are invalid', 'INVALID_PRODUCT');
@@ -375,6 +385,10 @@ export async function updatePurchase(
 
   if (existing.status === 'CANCELLED') {
     throw AppError.conflict('A cancelled purchase cannot be changed - create a new one', 'PURCHASE_CANCELLED');
+  }
+  if (input.supplierId) {
+    const supplier = await prisma.supplier.findUnique({ where: { id: input.supplierId } });
+    if (!supplier) throw AppError.badRequest('Vendor not found', 'INVALID_SUPPLIER');
   }
   if (input.status === 'CANCELLED' && Number(existing.amountPaid) > 0) {
     throw AppError.conflict('Money has already been paid on this purchase, so it cannot be cancelled', 'PURCHASE_HAS_PAYMENTS');

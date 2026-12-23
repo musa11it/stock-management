@@ -308,6 +308,9 @@ model Product {
   // stays fully usable everywhere (purchases, sales, recipes) and just won't appear in
   // Production's type-filtered dropdowns until someone classifies it from the product form.
   type          ProductType?
+  /// A company's own product type, typed by a manager (e.g. "Spare parts"). Set instead of `type`:
+  /// a product with a custom type is unclassified for Production.
+  customType    String?
   minimumStock  Decimal      @default(0) @db.Decimal(14, 3)
   maximumStock  Decimal?     @db.Decimal(14, 3)
   costPrice     Decimal      @default(0) @db.Decimal(14, 2)

@@ -24,3 +24,7 @@ export const remove = asyncHandler(async (req: Request, res: Response) => {
   await productService.deleteProduct(req.params.id, req.user!.sub);
   sendSuccess(res, null, 'Product deleted successfully');
 });
+
+export const listTypes = asyncHandler(async (_req: Request, res: Response) => {
+  sendSuccess(res, await productService.listCustomProductTypes(), 'Product types fetched');
+});
