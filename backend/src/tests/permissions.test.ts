@@ -44,4 +44,10 @@ describe('role-permission audit', () => {
       expect(manager).not.toContain(forbidden);
     }
   });
+
+  it('gives no delete permission to MANAGER or STAFF - only full access (SUPER_ADMIN) can delete', () => {
+    for (const role of ['MANAGER', 'STAFF'] as const) {
+      expect(ROLE_PERMISSIONS[role].filter((key) => key.endsWith('.delete'))).toEqual([]);
+    }
+  });
 });

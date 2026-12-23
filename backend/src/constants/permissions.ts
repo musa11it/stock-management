@@ -32,10 +32,10 @@ export type PermissionKey = (typeof PERMISSIONS)[number];
 // seed.ts's "only seed a role with zero existing rows" behavior).
 export const ROLE_PERMISSIONS: Record<'MANAGER' | 'STAFF', PermissionKey[]> = {
   MANAGER: [
-    'products.read', 'products.create', 'products.update', 'products.delete',
-    'categories.read', 'categories.create', 'categories.update', 'categories.delete',
+    'products.read', 'products.create', 'products.update',
+    'categories.read', 'categories.create', 'categories.update',
     'units.read', 'units.create', 'units.update',
-    'suppliers.read', 'suppliers.create', 'suppliers.update', 'suppliers.delete',
+    'suppliers.read', 'suppliers.create', 'suppliers.update',
     'purchases.read', 'purchases.create', 'purchases.update', 'purchases.receive', 'purchases.close',
     'requisitions.read', 'requisitions.create', 'requisitions.update', 'requisitions.submit', 'requisitions.approve', 'requisitions.reject', 'requisitions.issue',
     'goods_receipts.read',
@@ -43,7 +43,7 @@ export const ROLE_PERMISSIONS: Record<'MANAGER' | 'STAFF', PermissionKey[]> = {
     'warehouses.read',
     'stock.read', 'stock.adjust', 'stock.transfer', 'stock.consume',
     'wastage.read', 'wastage.create', 'wastage.approve',
-    'recipes.read', 'recipes.create', 'recipes.update', 'recipes.delete',
+    'recipes.read', 'recipes.create', 'recipes.update',
       'sales.read', 'sales.create', 'sales.update',
     'production.read', 'production.create', 'production.complete',
     'expenses.read', 'expenses.create',
